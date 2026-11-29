@@ -168,8 +168,9 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
         </Card>
       )}
 
-      {(ingestion.isActive || ingestion.batch?.status === "failed") && <IngestionStatus batch={ingestion.batch} isActive={ingestion.isActive} isStarting={ingestion.isStarting} failedMatchCount={0} quickScoreCount={0} onStart={() => setClassic(true)} onRetryFailed={() => void ingestion.start({ rescoreOnly: true })} onControl={(a) => void ingestion.control(a)} />}
+      {ingestion.batch && <IngestionStatus batch={ingestion.batch} isActive={ingestion.isActive} isStarting={ingestion.isStarting} failedMatchCount={0} quickScoreCount={0} onStart={() => setClassic(true)} onRetryFailed={() => void ingestion.start({ rescoreOnly: true })} onControl={(a) => void ingestion.control(a)} />}
 
+      {ingestion.error && <Notice>{ingestion.error}</Notice>}
       {error && <Notice>{error}</Notice>}
 
       <nav role="tablist" aria-label="Job sections" className="flex gap-1 border-b border-zinc-200">

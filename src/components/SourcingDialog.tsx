@@ -258,7 +258,7 @@ export function SourcingDialog({ open, onClose, purpose, jobId, onSearchCurrent,
                     values={edit.locations}
                     onChange={(locations) => setEdit({ ...edit, locations })}
                     placeholder="e.g. Pune"
-                    hint="LinkedIn search covers Bangalore, Pune, Delhi NCR, Mumbai, Hyderabad, Chennai and Jaipur; your cities go first."
+                    hint={edit.locations.length > 0 ? `LinkedIn is searched in: ${edit.locations.join(", ")}.` : "LinkedIn search covers Bangalore, Pune, Delhi NCR, Mumbai, Hyderabad, Chennai and Jaipur unless you add a location."}
                   />
                 </div>
 
