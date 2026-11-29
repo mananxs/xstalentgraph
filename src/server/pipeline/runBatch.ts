@@ -462,7 +462,7 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
         })),
       );
     } else {
-      const freeOn = env.ENABLE_DDG_XRAY || Boolean(env.SEARXNG_BASE_URL);
+      const freeOn = env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY || Boolean(env.SEARXNG_BASE_URL);
       if (useApify && !env.APIFY_API_TOKEN && !freeOn) throw new Error("LinkedIn is switched on but neither the free search (ENABLE_DDG_XRAY / SEARXNG_BASE_URL) nor APIFY_API_TOKEN is available.");
       if (useCutshort && !env.CUTSHORT_API_KEY) throw new Error("Cutshort is switched on but CUTSHORT_API_KEY is not set.");
       let firstError: unknown;
@@ -470,7 +470,7 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
       // 1. FREE discovery first (DuckDuckGo / SearXNG, no credits). It never fails the run: a rate-limited engine is dropped and noted.
       if (useApify && freeOn) {
         try {
-          const free = new FreeXraySearchProvider({ ddg: env.ENABLE_DDG_XRAY, searxngBaseUrl: env.SEARXNG_BASE_URL, maxQueries: env.FREE_XRAY_MAX_QUERIES });
+          const free = new FreeXraySearchProvider({ bing: env.ENABLE_BING_XRAY, ddg: env.ENABLE_DDG_XRAY, searxngBaseUrl: env.SEARXNG_BASE_URL, maxQueries: env.FREE_XRAY_MAX_QUERIES });
           const discovery = await free.discover(job, batch.maxProfiles, ingestSerpPage, searchGate);
           sourceNotes.push(...free.notes);
           log.info({ found: discovery.candidates.length, queries: discovery.queriesTried.length }, "free x-ray discovery done");

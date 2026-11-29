@@ -52,7 +52,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     // else Cutshort if its key is set, else GitHub.
     const env = getEnv();
     // LinkedIn works with the free search (DuckDuckGo / SearXNG) even without an Apify token; Apify only tops it up.
-    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN) || env.ENABLE_DDG_XRAY || Boolean(env.SEARXNG_BASE_URL), cutshort: Boolean(env.CUTSHORT_API_KEY) };
+    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN) || env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY || Boolean(env.SEARXNG_BASE_URL), cutshort: Boolean(env.CUTSHORT_API_KEY) };
     const requested = body.sources ?? (body.source ? [body.source] : []);
 
     let chosen: Array<"github" | "linkedin" | "cutshort">;

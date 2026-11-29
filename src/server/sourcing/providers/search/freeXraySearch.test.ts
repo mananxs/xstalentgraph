@@ -55,7 +55,7 @@ describe("FreeXraySearchProvider", () => {
     }) as typeof fetch;
     const emitted: string[][] = [];
     const delays: number[] = [];
-    const p = new FreeXraySearchProvider({ fetchImpl, sleep: async (ms) => void delays.push(ms), random: () => 0.5, maxQueries: 3, searxngBaseUrl: "" });
+    const p = new FreeXraySearchProvider({ bing: false, fetchImpl, sleep: async (ms) => void delays.push(ms), random: () => 0.5, maxQueries: 3, searxngBaseUrl: "" });
     const out = await p.discover(job, 50, async (c) => void emitted.push(c.map((x) => x.linkedinId)));
     assert.equal(seen.length, 3);
     assert.ok(seen.every((q) => q.startsWith("site:linkedin.com/in")), "the same X-ray queries");
@@ -73,7 +73,7 @@ describe("FreeXraySearchProvider", () => {
 
   it("stops at the cap", async () => {
     const fetchImpl = (async () => new Response(ddgPage(PEOPLE), { status: 200 })) as typeof fetch;
-    const out = await new FreeXraySearchProvider({ fetchImpl, sleep: nosleep, maxQueries: 20 }).discover(job, 1);
+    const out = await new FreeXraySearchProvider({ bing: false, fetchImpl, sleep: nosleep, maxQueries: 20 }).discover(job, 1);
     assert.equal(out.candidates.length, 1);
     assert.equal(out.queriesTried.length, 1);
   });
@@ -81,7 +81,7 @@ describe("FreeXraySearchProvider", () => {
   it("gives up quietly on rate limits: no throw, keeps what it found, and says so", async () => {
     let n = 0;
     const fetchImpl = (async () => (++n === 1 ? new Response(ddgPage(PEOPLE), { status: 200 }) : new Response("<div class=\"anomaly-modal\"></div>", { status: 202 }))) as typeof fetch;
-    const p = new FreeXraySearchProvider({ fetchImpl, sleep: nosleep, maxQueries: 10 });
+    const p = new FreeXraySearchProvider({ bing: false, fetchImpl, sleep: nosleep, maxQueries: 10 });
     const out = await p.discover(job, 50);
     assert.equal(out.candidates.length, 2, "what was found before the block is kept");
     assert.ok(n <= 4, `it stopped asking (${n} requests)`);
@@ -93,18 +93,51 @@ describe("FreeXraySearchProvider", () => {
       if (String(url).includes("duckduckgo")) throw new Error("fetch failed");
       return new Response(JSON.stringify({ results: [{ url: "https://www.linkedin.com/in/searx-person", title: "Searx Person - Data Engineer - Acme | LinkedIn", content: "Hyderabad · Data Engineer" }] }), { status: 200 });
     }) as typeof fetch;
-    const out = await new FreeXraySearchProvider({ fetchImpl, sleep: nosleep, maxQueries: 3, searxngBaseUrl: "http://searx.local:8888/" }).discover(job, 50);
+    const out = await new FreeXraySearchProvider({ bing: false, fetchImpl, sleep: nosleep, maxQueries: 3, searxngBaseUrl: "http://searx.local:8888/" }).discover(job, 50);
     assert.deepEqual(out.candidates.map((c) => c.linkedinId), ["searx-person"]);
   });
 
   it("lets Stop through (the recruiter's button) but never swallows it", async () => {
     const fetchImpl = (async () => new Response(ddgPage(PEOPLE), { status: 200 })) as typeof fetch;
     class Stop extends Error {}
-    await assert.rejects(new FreeXraySearchProvider({ fetchImpl, sleep: nosleep }).discover(job, 50, undefined, async () => { throw new Stop(); }), Stop);
+    await assert.rejects(new FreeXraySearchProvider({ bing: false, fetchImpl, sleep: nosleep }).discover(job, 50, undefined, async () => { throw new Stop(); }), Stop);
   });
 
   it("does nothing when every free engine is switched off", async () => {
-    const out = await new FreeXraySearchProvider({ ddg: false, sleep: nosleep }).discover(job, 50);
+    const out = await new FreeXraySearchProvider({ bing: false, ddg: false, sleep: nosleep }).discover(job, 50);
     assert.deepEqual(out.candidates, []);
+  });
+});
+
+import { parseBingHtml, unwrapBingUrl, bingLooksBlocked } from "./freeXraySearch";
+describe("Bing engine", () => {
+  const real = "https://sa.linkedin.com/in/omar-khan-123";
+  const wrapped = `https://www.bing.com/ck/a?!&&p=abc&u=a1${Buffer.from(real).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}&ntb=1`;
+  const html = `<ol><li class="b_algo"><h2><a href="${wrapped}">Omar Khan - MDM Lead - Acme | LinkedIn</a></h2><div class="b_caption"><p>Riyadh, Saudi Arabia · MDM Lead · Product 360 and Master Data Management</p></div></li>
+  <li class="b_algo"><h2><a href="https://www.linkedin.com/in/plain-link">Plain Person - Data | LinkedIn</a></h2><p>Jeddah</p></li></ol>`;
+  it("unwraps Bing redirect links", () => assert.equal(unwrapBingUrl(wrapped), real));
+  it("reads results", () => {
+    const r = parseBingHtml(html);
+    assert.equal(r.length, 2);
+    assert.equal(r[0]!.url, real);
+    assert.match(r[0]!.title, /Omar Khan/);
+    assert.match(r[0]!.description, /Product 360/);
+    assert.equal(r[1]!.url, "https://www.linkedin.com/in/plain-link");
+  });
+  it("spots a bot check", () => {
+    assert.ok(bingLooksBlocked(200, "<title>Please solve this CAPTCHA</title>"));
+    assert.ok(!bingLooksBlocked(200, html));
+  });
+});
+
+describe("engine order", () => {
+  it("falls back to DuckDuckGo-free Bing results when DuckDuckGo is blocked", async () => {
+    const real = "https://www.linkedin.com/in/rana-ali";
+    const bingHtml = `<li class="b_algo"><h2><a href="${real}">Rana Ali - Product 360 Consultant | LinkedIn</a></h2><p>Riyadh · Product 360</p></li>`;
+    const fetchImpl = (async (url: string | URL | Request) => String(url).includes("bing.com") ? new Response(bingHtml, { status: 200 }) : new Response("", { status: 202 })) as typeof fetch;
+    const job = { title: "Product 360 Lead", requiredSkills: ["Product 360"], preferredSkills: [], languages: [], locations: ["Saudi Arabia"], remoteAllowed: false, seniority: null } as never;
+    const out = await new FreeXraySearchProvider({ fetchImpl, sleep: async () => {}, maxQueries: 2 }).discover(job, 10);
+    assert.equal(out.candidates.length, 1);
+    assert.match(out.candidates[0]!.linkedinId, /rana-ali/);
   });
 });

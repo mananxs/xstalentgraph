@@ -82,6 +82,7 @@ const envSchema = z.object({
   AUTO_RESCORE_STALE: flag(true),
   /** Free LinkedIn discovery: the X-Ray queries run against DuckDuckGo's HTML endpoint (no credits). */
   ENABLE_DDG_XRAY: flag(true),
+  ENABLE_BING_XRAY: flag(true),
   /** Optional SearXNG instance (JSON format enabled) used by the same free search. */
   SEARXNG_BASE_URL: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().url().optional()),
   /** Most X-Ray queries per run for the free engines. Apify keeps its own XRAY_MAX_QUERIES. */

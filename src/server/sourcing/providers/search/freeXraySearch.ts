@@ -32,6 +32,8 @@ const MAX_CONSECUTIVE_BLOCKS = 2;
 const BACKOFF_MS = 20_000;
 
 export interface FreeXrayOptions {
+  /** Bing HTML. Default true (it is tried first: DuckDuckGo often refuses cloud servers). */
+  bing?: boolean;
   /** DuckDuckGo HTML. Default true. */
   ddg?: boolean;
   /** Base URL of a SearXNG instance (JSON format enabled). Omitted = not used. */
@@ -95,6 +97,40 @@ export function parseDdgHtml(html: string): RawResult[] {
   return out;
 }
 
+/** Bing wraps result links as https://www.bing.com/ck/a?...&u=a1<base64url of the real URL>&...; returns the real URL (or the href itself). */
+export function unwrapBingUrl(href: string): string {
+  const raw = decodeEntities(href.trim());
+  const wrapped = /[?&]u=a1([A-Za-z0-9_-]+)/.exec(raw);
+  if (wrapped?.[1]) {
+    try {
+      const url = Buffer.from(wrapped[1].replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+      if (/^https?:\/\//i.test(url)) return url;
+    } catch {
+      /* fall through */
+    }
+  }
+  return raw;
+}
+
+/** True when Bing answered with a bot check / error instead of results. */
+export function bingLooksBlocked(status: number, html: string): boolean {
+  return status === 403 || status === 429 || /captcha|unusual traffic|verify you are a human/i.test(html);
+}
+
+/** Reads the results out of Bing's HTML page (<li class="b_algo">). Tolerant: anything it cannot read is skipped. */
+export function parseBingHtml(html: string): RawResult[] {
+  const out: RawResult[] = [];
+  const parts = html.split(/<li[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>/).slice(1);
+  for (const part of parts) {
+    const block = part.split(/<\/li>/)[0] ?? part;
+    const link = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    if (!link?.[1]) continue;
+    const snippetHtml = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block)?.[1] ?? /class="[^"]*\bb_caption\b[^"]*"[^>]*>([\s\S]*?)<\/div>/.exec(block)?.[1] ?? "";
+    out.push({ title: stripTags(link[2] ?? ""), url: unwrapBingUrl(link[1]), description: stripTags(snippetHtml) });
+  }
+  return out;
+}
+
 /** Reads SearXNG's JSON answer: { results: [{ url, title, content }] }. */
 export function parseSearxJson(body: unknown): RawResult[] {
   const rows = typeof body === "object" && body !== null && Array.isArray((body as { results?: unknown }).results) ? (body as { results: unknown[] }).results : [];
@@ -109,7 +145,7 @@ export function parseSearxJson(body: unknown): RawResult[] {
   return out;
 }
 
-type EngineName = "duckduckgo" | "searxng";
+type EngineName = "bing" | "duckduckgo" | "searxng";
 interface Engine {
   name: EngineName;
   blocks: number;
@@ -147,6 +183,23 @@ export class FreeXraySearchProvider implements SearchProvider {
 
   private engines(): Engine[] {
     const list: Engine[] = [];
+    if (this.options.bing !== false) {
+      list.push({
+        name: "bing",
+        blocks: 0,
+        off: false,
+        search: async (query) => {
+          const url = `https://www.bing.com/search?${new URLSearchParams({ q: query, count: "30", setlang: "en", mkt: this.region === "in-en" ? "en-IN" : "en-US" })}`;
+          const response = await this.fetchImpl(url, {
+            headers: { "User-Agent": this.userAgent(), "Accept-Language": "en-US,en;q=0.9", Accept: "text/html,application/xhtml+xml" },
+            signal: AbortSignal.timeout(20_000),
+          });
+          const html = await response.text().catch(() => "");
+          if (bingLooksBlocked(response.status, html) || !response.ok) return "blocked";
+          return parseBingHtml(html);
+        },
+      });
+    }
     if (this.options.ddg !== false) {
       list.push({
         name: "duckduckgo",
@@ -221,7 +274,7 @@ export class FreeXraySearchProvider implements SearchProvider {
           engine.blocks += 1;
           if (engine.blocks >= MAX_CONSECUTIVE_BLOCKS) {
             engine.off = true;
-            this.notes.push(`${engine.name === "duckduckgo" ? "DuckDuckGo" : "SearXNG"} limited the free search, so it was stopped for this run.`);
+            this.notes.push(`${engine.name === "duckduckgo" ? "DuckDuckGo" : engine.name === "bing" ? "Bing" : "SearXNG"} limited the free search, so it was stopped for this run.`);
             log.warn({ engine: engine.name }, "free x-ray engine switched off for this run");
           } else {
             await this.sleep(BACKOFF_MS); // one grace retry of the NEXT query after a cool-down
@@ -250,7 +303,7 @@ export class FreeXraySearchProvider implements SearchProvider {
       // Outside any try block on purpose: a failure here is the recruiter pressing Stop, or a real saving error.
       if (fresh.length > 0 && onNewCandidates) await onNewCandidates(fresh);
     }
-    if (found.size === 0 && queriesTried.length > 0 && this.notes.length === 0) this.notes.push(`The free search tried ${queriesTried.length} queries and got no LinkedIn profiles back (DuckDuckGo may be returning nothing to this server).`);
+    if (found.size === 0 && queriesTried.length > 0 && this.notes.length === 0) this.notes.push(`The free search tried ${queriesTried.length} queries and got no LinkedIn profiles back (the search engines may be returning nothing to this server).`);
     log.info({ found: found.size, queries: queriesTried.length, notes: this.notes }, "free x-ray discovery done");
     return { candidates: [...found.values()], queriesTried, resultsPerQuery };
   }
