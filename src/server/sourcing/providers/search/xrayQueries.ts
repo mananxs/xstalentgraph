@@ -169,11 +169,20 @@ export function buildMicroQueries(job: DiscoveryJobInput, options: MicroQueryOpt
   const cities = citySlices(job);
 
   // "rank" = how strong the (title, skill) pair is: lower is better. Title index dominates, skill index breaks ties.
-  const cells: Array<{ rank: number; title: string | null; skill: string | null }> = [];
+  const cells: Array<{ rank: number; title: string | null; skill: string | null; skill2?: string }> = [];
   skillTerms.forEach((skill, skillIndex) => {
     titleTerms.forEach((title, titleIndex) => cells.push({ rank: titleIndex * 2 + skillIndex, title, skill }));
   });
   cells.sort((a, b) => a.rank - b.rank);
+
+  // Broader fallbacks, tried after the strict (skill + exact title) queries: a skill alone, then pairs of skills.
+  // Titles for non-tech roles ("MDM SaaS (Cloud) Product 360") rarely appear word for word on a profile, so the strict
+  // queries can return nothing even when many matching people exist.
+  const broad: Array<{ rank: number; title: string | null; skill: string | null; skill2?: string }> = [];
+  skills.forEach((skill, i) => broad.push({ rank: 1000 + i, title: null, skill }));
+  const top = skills.slice(0, 4);
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) broad.push({ rank: 2000 + i * 10 + j, title: null, skill: top[i]!, skill2: top[j]! });
+  if (skills.length > 0) cells.push(...broad);
 
   const queries: string[] = [];
   const seen = new Set<string>();
@@ -182,6 +191,7 @@ export function buildMicroQueries(job: DiscoveryJobInput, options: MicroQueryOpt
       const query = [
         SITE,
         cell.skill ? quote(cell.skill) : "",
+        "skill2" in cell && cell.skill2 ? quote(cell.skill2) : "",
         cell.title ? quote(cell.title) : "",
         anyOf(city.aliases),
         EXCLUSIONS,

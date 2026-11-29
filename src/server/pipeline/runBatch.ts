@@ -522,7 +522,8 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
 
       if (profilesFound === 0 && !stopped) {
         if (firstError) throw firstError;
-        throw new Error("No profiles were found for this job. Try a more common title or skill, or a broader skill list.");
+        const why = sourceNotes.length > 0 ? ` ${sourceNotes.join(" ")}` : "";
+        throw new Error(`No profiles were found for this job.${why} Try a more common title or skill, or a broader skill list.`);
       }
     }
     log.info({ profilesFound, ...tiers }, "linkedin sourcing done");

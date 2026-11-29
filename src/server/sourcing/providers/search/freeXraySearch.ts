@@ -250,6 +250,7 @@ export class FreeXraySearchProvider implements SearchProvider {
       // Outside any try block on purpose: a failure here is the recruiter pressing Stop, or a real saving error.
       if (fresh.length > 0 && onNewCandidates) await onNewCandidates(fresh);
     }
+    if (found.size === 0 && queriesTried.length > 0 && this.notes.length === 0) this.notes.push(`The free search tried ${queriesTried.length} queries and got no LinkedIn profiles back (DuckDuckGo may be returning nothing to this server).`);
     log.info({ found: found.size, queries: queriesTried.length, notes: this.notes }, "free x-ray discovery done");
     return { candidates: [...found.values()], queriesTried, resultsPerQuery };
   }
