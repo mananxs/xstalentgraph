@@ -6,6 +6,7 @@
 >
 > Quick start: `npm install`, `.env` from `.env.example` (add the Google client id/secret for company sign-in), `npx prisma migrate deploy`,
 > `npm run dev`; then `cd extension && npm install && npm run build`, load **`extension/dist`** in Chrome and connect it from Settings > Connect extension.
+> LinkedIn: free X-Ray discovery (DuckDuckGo / SearXNG, Apify tops up) plus extension capture of the top profiles: see docs/XS-HUNT.md.
 > New in this version: Google sign-in for `@xsassociates.com`, private data per HR with manager / admin visibility, per-HR Groq + Gemini keys
 > (used before the platform key), automatic JD hand-off to the extension, and a dark / light / warm theme switch.
 

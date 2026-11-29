@@ -24,6 +24,14 @@ export const isQuickScoreModel = (model: string | null | undefined): boolean =>
 
 /** Known synonyms / abbreviations. Keys and values are lower case. */
 const SYNONYMS: Record<string, string[]> = {
+  // Master data / product data (non-programming JDs): the abbreviations and product names people really write.
+  "master data management": ["mdm", "master data"],
+  "mdm saas": ["mdm cloud", "cloud mdm", "informatica mdm saas", "mdm saas cloud"],
+  "product 360": ["p360", "informatica product 360", "informatica p360", "product360"],
+  "product data management": ["pdm", "product information management", "pim"],
+  "data governance": ["data stewardship", "data quality management"],
+  "data migration": ["data conversion", "data load"],
+  "data integration": ["etl", "data pipeline", "data pipelines"],
   postgresql: ["postgres", "psql", "postgresql"],
   kubernetes: ["k8s", "kubernetes"],
   javascript: ["js", "javascript", "ecmascript", "es6"],
@@ -107,6 +115,12 @@ export function hasTerm(text: string, term: string): boolean {
 
 /** All spellings that count as evidence for a skill. */
 export function aliasesOf(skill: string, options: { umbrella?: boolean } = {}): string[] {
+  // "MDM SaaS (Cloud)" is also written "MDM SaaS" and "MDM SaaS Cloud": a bracketed qualifier is optional evidence, not part of the name.
+  if (/\([^)]*\)/.test(skill)) {
+    const bare = skill.replace(/\s*\([^)]*\)\s*/g, " ").replace(/\s+/g, " ").trim();
+    const inner = /\(([^)]*)\)/.exec(skill)?.[1]?.trim();
+    if (bare.length >= 2) return [...new Set([skill.trim(), ...aliasesOf(bare, options), ...(inner ? [`${bare} ${inner}`] : [])])];
+  }
   const key = skill.trim().toLowerCase().replace(/^apache\s+/, "");
   const symmetric = SYNONYMS[key] ?? Object.entries(SYNONYMS).find(([, list]) => list.includes(key))?.[1] ?? [];
   const umbrella = options.umbrella === false ? [] : (UMBRELLAS[key] ?? []);
@@ -722,6 +736,52 @@ function findLabel(text: string, labels: string[]): string {
   return "";
 }
 
+const REQ_HEADING = /^(?:(?:required|mandatory|must[- ]have|key|primary|core|technical|essential|functional)\s+)?(?:skills?(?:\s*set)?|competenc(?:y|ies)|technologies|tech stack)(?:\s+(?:required|needed))?\s*[:\-–]?\s*(.*)$|^(?:must[- ]have|mandatory)\s*[:\-–]?\s*(.*)$/i;
+const PREF_HEADING = /^(?:preferred|nice[- ]to[- ]have|good[- ]to[- ]have|desired|desirable|bonus|optional|added)\s*(?:skills?|plus|advantage)?\s*[:\-–]?\s*(.*)$|^(?:skills?\s+)?(?:is|are)?\s*a\s+plus\s*[:\-–]?\s*(.*)$/i;
+const STOP_HEADING = /^(responsibilit|qualification|education|experience|about|benefits?|location|notice|salary|compensation|job\s*(description|title|summary|type)|role|duties|what you|why |how to apply|company|ctc|employment|work mode|requirements?\b)/i;
+
+/**
+ * Skills listed under a "Required Skills" / "Preferred Skills" heading (bullets, one per line, or a comma list), exactly as the JD words them.
+ * This is what makes non-programming JDs work (e.g. "MDM SaaS (Cloud)", "Product 360", "Data Governance"): they are not in any technology list.
+ */
+export function skillsFromSections(text: string): { required: string[]; preferred: string[] } {
+  const required: string[] = [];
+  const preferred: string[] = [];
+  let state: "req" | "pref" | null = null;
+  const take = (raw: string, into: string[]): boolean => {
+    const bullet = /^[\s*•·▪●◦\-–—]+|^\d+[.)]\s+/.test(raw);
+    const line = raw.replace(/^[\s*•·▪●◦\-–—]+|^\d+[.)]\s+/, "").trim();
+    if (!line) return true;
+    const words = line.split(/\s+/).length;
+    if (!bullet && (line.length > 160 || words > 14)) return false; // prose: the list is over
+    const parts = line.length < 160 && /[,;|]/.test(line) ? line.split(/[,;|]/) : [line];
+    for (const part of parts) {
+      const item = part.replace(/[.\s]+$/, "").replace(/^(and|or)\s+/i, "").trim();
+      if (item.length >= 2 && item.length <= 60 && item.split(/\s+/).length <= 8 && !into.some((x) => x.toLowerCase() === item.toLowerCase())) into.push(item);
+    }
+    return true;
+  };
+  for (const raw of text.replace(/\r/g, "").split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const pref = PREF_HEADING.exec(line);
+    const req = pref ? null : REQ_HEADING.exec(line);
+    if (pref || req) {
+      state = pref ? "pref" : "req";
+      const rest = (pref ? (pref[1] ?? pref[2]) : (req![1] ?? req![2])) ?? "";
+      if (rest.trim()) take(rest, state === "pref" ? preferred : required);
+      continue;
+    }
+    if (!state) continue;
+    if (STOP_HEADING.test(line) || (/:\s*$/.test(line) && line.length < 50)) {
+      state = null;
+      continue;
+    }
+    if (!take(line, state === "pref" ? preferred : required)) state = null;
+  }
+  return { required: required.slice(0, 30), preferred: preferred.filter((p) => !required.some((r) => r.toLowerCase() === p.toLowerCase())).slice(0, 20) };
+}
+
 /** Best-effort structured JD from free text, with no AI. */
 export function heuristicExtractJd(text: string): ExtractedJd {
   const clean = text.replace(/\r/g, "");
@@ -739,8 +799,10 @@ export function heuristicExtractJd(text: string): ExtractedJd {
 
   // Literal reading of the JD: "PostgreSQL" in a JD must not add "SQL" as a separate requirement.
   const inPart = (part: string) => TECH_TERMS.filter((term) => textHasSkill(part, term, { umbrella: false }));
-  const requiredSkills = dedupe(inPart(requiredPart)).slice(0, 20);
-  const preferredSkills = dedupe(inPart(preferredPart)).filter(
+  const sections = skillsFromSections(clean);
+  // Skills the JD lists under its own headings come first (as worded), then the technologies recognised anywhere in the text.
+  const requiredSkills = dedupe([...sections.required, ...inPart(requiredPart)]).slice(0, 25);
+  const preferredSkills = dedupe([...sections.preferred, ...inPart(preferredPart)]).filter(
     (skill) => !requiredSkills.some((r) => r.toLowerCase() === skill.toLowerCase()),
   ).slice(0, 15);
 

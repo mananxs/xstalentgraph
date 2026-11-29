@@ -51,7 +51,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     // ("github" is exclusive; "linkedin" and "cutshort" can be combined). With no choice: LinkedIn if Apify is set,
     // else Cutshort if its key is set, else GitHub.
     const env = getEnv();
-    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN), cutshort: Boolean(env.CUTSHORT_API_KEY) };
+    // LinkedIn works with the free search (DuckDuckGo / SearXNG) even without an Apify token; Apify only tops it up.
+    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN) || env.ENABLE_DDG_XRAY || Boolean(env.SEARXNG_BASE_URL), cutshort: Boolean(env.CUTSHORT_API_KEY) };
     const requested = body.sources ?? (body.source ? [body.source] : []);
 
     let chosen: Array<"github" | "linkedin" | "cutshort">;
@@ -62,7 +63,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     else chosen = requested.filter((source): source is "linkedin" | "cutshort" => source !== "github");
 
     if (!linkedinUrls && chosen.includes("linkedin") && !configured.linkedin) {
-      throw new ApiError(400, "LinkedIn search is not configured. Set APIFY_API_TOKEN in .env and restart.");
+      throw new ApiError(400, "LinkedIn search is switched off. Set ENABLE_DDG_XRAY=true (free) or APIFY_API_TOKEN in .env and restart.");
     }
     if (chosen.includes("cutshort") && !configured.cutshort) {
       throw new ApiError(400, "Cutshort is not configured. Set CUTSHORT_API_KEY in .env and restart.");

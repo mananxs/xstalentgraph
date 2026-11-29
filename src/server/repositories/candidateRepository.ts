@@ -112,12 +112,12 @@ export async function upsertLinkedInCandidates(inputs: LinkedInUpsertInput[]): P
 
     const saved = await prisma.$queryRaw<Array<{ id: string; linkedinId: string }>>`
       INSERT INTO candidates (
-        "source", "linkedinId", "login", "name", "avatarUrl", "profileUrl", "headline", "bio", "location",
+        "source", "primarySource", "sources", "linkedinId", "login", "name", "avatarUrl", "profileUrl", "headline", "bio", "location",
         "skills", "experienceYears", "emails", "phoneNumbers", "personalWebsite", "otherLinks", "profileText",
         "lastIngestedAt", "updatedAt"
       )
       SELECT
-        'linkedin', r."linkedinId", r."linkedinId", r."name", r."avatarUrl", r."profileUrl", r."headline", r."bio", r."location",
+        'linkedin', 'linkedin', ARRAY['linkedin'], r."linkedinId", r."linkedinId", r."name", r."avatarUrl", r."profileUrl", r."headline", r."bio", r."location",
         r."skills", r."experienceYears", r."emails", r."phoneNumbers", r."personalWebsite", r."otherLinks", r."profileText",
         now(), now()
       FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
@@ -126,23 +126,34 @@ export async function upsertLinkedInCandidates(inputs: LinkedInUpsertInput[]): P
         "phoneNumbers" text[], "personalWebsite" text, "otherLinks" text[], "profileText" text
       )
       ON CONFLICT ("linkedinId") DO UPDATE SET
-        "name" = EXCLUDED."name",
-        "avatarUrl" = EXCLUDED."avatarUrl",
-        "profileUrl" = EXCLUDED."profileUrl",
-        "headline" = EXCLUDED."headline",
-        "bio" = EXCLUDED."bio",
-        "location" = EXCLUDED."location",
-        "skills" = EXCLUDED."skills",
-        "experienceYears" = EXCLUDED."experienceYears",
-        "emails" = EXCLUDED."emails",
-        "phoneNumbers" = EXCLUDED."phoneNumbers",
-        "personalWebsite" = EXCLUDED."personalWebsite",
-        "otherLinks" = EXCLUDED."otherLinks",
+        "primarySource" = CASE WHEN candidates."source" = 'linkedin' THEN 'linkedin' ELSE candidates."primarySource" END,
+        "sources" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."sources", '{}') || ARRAY['linkedin'])),
+        -- A thinner payload never erases what is already stored (a null / empty field keeps the old value).
+        "name" = COALESCE(EXCLUDED."name", candidates."name"),
+        "avatarUrl" = COALESCE(EXCLUDED."avatarUrl", candidates."avatarUrl"),
+        "profileUrl" = COALESCE(EXCLUDED."profileUrl", candidates."profileUrl"),
+        "headline" = COALESCE(EXCLUDED."headline", candidates."headline"),
+        "bio" = COALESCE(EXCLUDED."bio", candidates."bio"),
+        "location" = COALESCE(EXCLUDED."location", candidates."location"),
+        "skills" = CASE WHEN cardinality(COALESCE(EXCLUDED."skills", '{}')) > 0 THEN EXCLUDED."skills" ELSE candidates."skills" END,
+        "experienceYears" = COALESCE(EXCLUDED."experienceYears", candidates."experienceYears"),
+        -- Contact data is only ever added to, never replaced: an enrichment without a phone / email keeps the stored ones.
+        "emails" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."emails", '{}') || COALESCE(EXCLUDED."emails", '{}'))),
+        "phoneNumbers" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."phoneNumbers", '{}') || COALESCE(EXCLUDED."phoneNumbers", '{}'))),
+        "personalWebsite" = COALESCE(EXCLUDED."personalWebsite", candidates."personalWebsite"),
+        "otherLinks" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."otherLinks", '{}') || COALESCE(EXCLUDED."otherLinks", '{}'))),
         "embedding" = CASE
+          WHEN EXCLUDED."profileText" = 'No public profile information available.' AND candidates."profileText" IS NOT NULL THEN candidates."embedding"
           WHEN candidates."profileText" IS DISTINCT FROM EXCLUDED."profileText" THEN NULL
           ELSE candidates."embedding"
         END,
-        "profileText" = EXCLUDED."profileText",
+        -- The "no information" placeholder never replaces real text, and a thinner text never replaces a richer one.
+        "profileText" = CASE
+          WHEN candidates."profileText" IS NULL OR candidates."profileText" = 'No public profile information available.' THEN EXCLUDED."profileText"
+          WHEN EXCLUDED."profileText" = 'No public profile information available.' THEN candidates."profileText"
+          WHEN length(EXCLUDED."profileText") >= length(candidates."profileText") THEN EXCLUDED."profileText"
+          ELSE candidates."profileText"
+        END,
         "lastIngestedAt" = now(),
         "updatedAt" = now()
       RETURNING "id", "linkedinId"
@@ -200,17 +211,19 @@ export async function upsertSerpCandidates(inputs: SerpUpsertInput[]): Promise<S
 
     const saved = await prisma.$queryRaw<SerpUpsertRow[]>`
       INSERT INTO candidates (
-        "source", "linkedinId", "login", "name", "profileUrl", "headline", "bio", "location",
+        "source", "primarySource", "sources", "linkedinId", "login", "name", "profileUrl", "headline", "bio", "location",
         "phone", "phoneSource", "phoneNumbers", "profileText", "lastIngestedAt", "updatedAt"
       )
       SELECT
-        'linkedin', r."linkedinId", r."linkedinId", r."name", r."profileUrl", r."headline", r."bio", r."location",
+        'linkedin', 'linkedin', ARRAY['linkedin'], r."linkedinId", r."linkedinId", r."name", r."profileUrl", r."headline", r."bio", r."location",
         r."phone", r."phoneSource", r."phoneNumbers", r."profileText", now(), now()
       FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
         "linkedinId" text, "name" text, "profileUrl" text, "headline" text, "bio" text, "location" text,
         "phone" text, "phoneSource" text, "phoneNumbers" text[], "profileText" text
       )
       ON CONFLICT ("linkedinId") DO UPDATE SET
+        "primarySource" = CASE WHEN candidates."source" = 'linkedin' THEN 'linkedin' ELSE candidates."primarySource" END,
+        "sources" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."sources", '{}') || ARRAY['linkedin'])),
         "name" = COALESCE(EXCLUDED."name", candidates."name"),
         "headline" = COALESCE(EXCLUDED."headline", candidates."headline"),
         "bio" = COALESCE(EXCLUDED."bio", candidates."bio"),
@@ -224,8 +237,9 @@ export async function upsertSerpCandidates(inputs: SerpUpsertInput[]): Promise<S
           ELSE candidates."embedding"
         END,
         "profileText" = CASE
-          WHEN candidates."profileText" IS NULL OR length(EXCLUDED."profileText") >= length(candidates."profileText")
-            THEN EXCLUDED."profileText"
+          WHEN candidates."profileText" IS NULL OR candidates."profileText" = 'No public profile information available.' THEN EXCLUDED."profileText"
+          WHEN EXCLUDED."profileText" = 'No public profile information available.' THEN candidates."profileText"
+          WHEN length(EXCLUDED."profileText") >= length(candidates."profileText") THEN EXCLUDED."profileText"
           ELSE candidates."profileText"
         END,
         "lastIngestedAt" = now(),
@@ -256,16 +270,18 @@ export async function upsertCutshortCandidates(inputs: CutshortUpsertInput[]): P
     const rows = inputs.slice(start, start + UPSERT_CHUNK_SIZE);
     const saved = await prisma.$queryRaw<Array<{ id: string; cutshortId: string }>>`
       INSERT INTO candidates (
-        "source", "cutshortId", "login", "profileUrl", "headline", "bio", "location", "experienceYears", "profileText",
+        "source", "primarySource", "sources", "cutshortId", "login", "profileUrl", "headline", "bio", "location", "experienceYears", "profileText",
         "lastIngestedAt", "updatedAt"
       )
       SELECT
-        'cutshort', r."cutshortId", r."cutshortId", 'https://cutshort.io', r."headline", r."bio", r."location", r."experienceYears", r."profileText",
+        'cutshort', 'cutshort', ARRAY['cutshort'], r."cutshortId", r."cutshortId", 'https://cutshort.io', r."headline", r."bio", r."location", r."experienceYears", r."profileText",
         now(), now()
       FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(
         "cutshortId" text, "headline" text, "bio" text, "location" text, "experienceYears" double precision, "profileText" text
       )
       ON CONFLICT ("cutshortId") DO UPDATE SET
+        "primarySource" = CASE WHEN candidates."source" = 'cutshort' THEN 'cutshort' ELSE candidates."primarySource" END,
+        "sources" = ARRAY(SELECT DISTINCT unnest(COALESCE(candidates."sources", '{}') || ARRAY['cutshort'])),
         "headline" = COALESCE(EXCLUDED."headline", candidates."headline"),
         "bio" = COALESCE(EXCLUDED."bio", candidates."bio"),
         "location" = COALESCE(EXCLUDED."location", candidates."location"),

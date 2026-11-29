@@ -88,6 +88,23 @@ function skillsOf(job: DiscoveryJobInput): string[] {
   return dedupe([...job.requiredSkills, ...job.languages, ...job.preferredSkills].map(clean).filter(Boolean));
 }
 
+/** Countries outside India with the cities people really write in their LinkedIn location ("Riyadh, Riyadh Province, Saudi Arabia"). */
+export const OVERSEAS: ReadonlyArray<{ names: string[]; aliases: string[] }> = [
+  { names: ["saudi arabia", "ksa", "saudi"], aliases: ["Saudi Arabia", "Riyadh", "Jeddah", "Dammam", "Al Khobar"] },
+  { names: ["united arab emirates", "uae", "emirates"], aliases: ["United Arab Emirates", "Dubai", "Abu Dhabi", "Sharjah"] },
+  { names: ["qatar"], aliases: ["Qatar", "Doha"] },
+  { names: ["kuwait"], aliases: ["Kuwait"] },
+  { names: ["bahrain"], aliases: ["Bahrain", "Manama"] },
+  { names: ["oman"], aliases: ["Oman", "Muscat"] },
+  { names: ["singapore"], aliases: ["Singapore"] },
+  { names: ["united kingdom", "uk", "england"], aliases: ["United Kingdom", "London", "Manchester"] },
+  { names: ["united states", "usa", "us"], aliases: ["United States"] },
+  { names: ["germany"], aliases: ["Germany", "Berlin", "Munich"] },
+  { names: ["canada"], aliases: ["Canada", "Toronto"] },
+  { names: ["australia"], aliases: ["Australia", "Sydney", "Melbourne"] },
+];
+const overseasOf = (name: string) => OVERSEAS.find((c) => [...c.names, ...c.aliases.map((a) => a.toLowerCase())].includes(name.toLowerCase()));
+
 /**
  * The hubs to slice over: the job's own Indian cities first (they matter most), then the standard hubs.
  * A job city that is not a known hub (e.g. "Kochi") becomes its own slice.
@@ -102,6 +119,7 @@ function citySlices(job: DiscoveryJobInput): Array<{ city: string; aliases: stri
     }
   };
 
+  let overseas = false;
   const hubOf = (name: string) =>
     INDIAN_TECH_HUBS.find((hub) => [hub.city, ...hub.aliases].some((alias) => alias.toLowerCase() === name.toLowerCase()));
 
@@ -109,8 +127,12 @@ function citySlices(job: DiscoveryJobInput): Array<{ city: string; aliases: stri
     const first = clean(location.split(/[,/]/)[0] ?? "");
     if (!first || /remote|hybrid|on-?site|anywhere|worldwide|flexible|india/i.test(first)) continue;
     const hub = hubOf(first);
-    add(hub ?? { city: first, aliases: [first] });
+    const abroad = overseasOf(first);
+    add(hub ?? (abroad ? { city: abroad.aliases[0]!, aliases: abroad.aliases } : { city: first, aliases: [first] }));
+    if (abroad) overseas = true;
   }
+  // A job outside India searches ONLY where the job is: sprinkling Bengaluru and Pune over a Saudi Arabia search would find the wrong people.
+  if (overseas && slices.length > 0) return slices;
   for (const hub of INDIAN_TECH_HUBS) add(hub);
   return slices;
 }

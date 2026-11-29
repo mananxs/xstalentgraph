@@ -6,6 +6,7 @@ import JobSelector from "./components/JobSelector";
 import AnalyzedTab from "./components/AnalyzedTab";
 import LiveRankingTab from "./components/LiveRankingTab";
 import AgentStatusCard from "./components/AgentStatusCard";
+import LinkedInCard from "./components/LinkedInCard";
 import ScoringToggle from "./components/ScoringToggle";
 import SearchSyncBar from "./components/SearchSyncBar";
 import { call, useActiveTab, useStorage } from "./lib";
@@ -75,6 +76,7 @@ export default function App() {
       )}
 
       <AgentStatusCard />
+      <LinkedInCard />
       <ScoringToggle tabId={tabId} onResdex={onResdex} />
       <JobSelector activeJob={activeJob} tabId={tabId} onResdex={onResdex} />
       <SearchSyncBar activeJob={activeJob} tabId={tabId} onResdex={onResdex} />

@@ -14,8 +14,10 @@ export interface Settings {
   scoring: boolean;
   /** Send the candidate cards you are looking at in Resdex to the active job in XS-Hunt automatically (no AI is spent by this). */
   autoSend: boolean;
+  /** On a LinkedIn profile that is in the job's top list, capture it automatically once the page has loaded (still capped per day). */
+  linkedinAuto: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true };
+export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true, linkedinAuto: true };
 
 
 /** Everything the recruiter can set on the Resdex search page. Mirrors the server's SearchStateZ. */
@@ -378,6 +380,8 @@ export type ContentToBg =
   | { type: "PROFILE_DETECTED"; url: string; rawText: string; label: string }
   | { type: "CARD_CLICKED"; domId: string }
   | { type: "AGENT_TICK" }
+  | { type: "LINKEDIN_STATUS"; slug: string }
+  | { type: "LINKEDIN_CAPTURE"; kind: "profile" | "card"; profiles: unknown[] }
   | { type: "AGENT_CAPTURE"; taskId: string; page: number; cards: unknown[] }
   | { type: "AGENT_EVENT"; taskId: string; kind: string; message: string; data?: Record<string, unknown> }
   | { type: "AGENT_RUN_STATE"; taskId: string; state: AgentRunState; reason?: string };
@@ -400,6 +404,7 @@ export type PanelToBg =
   | { type: "FILL_SEARCH"; tabId: number; fields: SearchFill }
   | { type: "SAVE_CARDS"; tabId: number; cards: CardSavePayload[] }
   | { type: "FOCUS_CARD"; tabId: number; domId: string }
+  | { type: "LINKEDIN_QUEUE"; refresh?: boolean }
   | { type: "AGENT_TICK" }
   | { type: "ENSURE_CONTENT"; tabId: number };
 

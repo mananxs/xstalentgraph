@@ -25,6 +25,11 @@ export interface LinkedInProfile {
   personalWebsite: string | null;
   /** Other links found (GitHub, Twitter/X, portfolio, ...), excluding linkedin.com and personalWebsite. */
   otherLinks: string[];
+  // ---- full-profile fields (only set by enrichment; a Google snippet never has them) ----
+  experiences?: Array<{ title: string | null; company: string | null; fromDate: string | null; toDate: string | null; duration: string | null; location: string | null; description: string | null }>;
+  educations?: Array<{ school: string | null; degree: string | null; fromDate: string | null; toDate: string | null; description: string | null }>;
+  certifications?: Array<{ name: string; issuer: string | null; issuedDate: string | null }>;
+  connections?: number | null;
 }
 
 type Json = Record<string, unknown>;
@@ -268,5 +273,77 @@ export function mapBrightDataProfile(raw: unknown, now: Date = new Date()): Link
     profileUrl,
     personalWebsite,
     otherLinks,
+  };
+}
+
+
+const text = (value: unknown, max = 600): string | null => {
+  const t = str(value);
+  return t ? t.slice(0, max) : null;
+};
+
+/**
+ * Maps the JSON returned by the enrichment worker (or a browser-extension capture) into a LinkedInProfile.
+ * Accepts camelCase (our own format) and snake_case. Every field is optional except the LinkedIn URL; missing / null fields are simply empty,
+ * never an error. Returns null only when no /in/ URL can be found.
+ *
+ * Worker format: { linkedinUrl, name, headline, location, about, experiences: [{ title, company, fromDate, toDate, duration, location, description }],
+ *   educations: [{ school, degree, fromDate, toDate, description }], skills: [], certifications: [{ name, issuer, issuedDate }], connections, avatarUrl, emails, phones }
+ */
+export function mapEnrichedProfile(raw: unknown, now: Date = new Date()): LinkedInProfile | null {
+  if (!isObject(raw)) return null;
+  const url = first(raw.linkedinUrl, raw.linkedin_url, raw.url, raw.profileUrl, raw.profile_url);
+  const id = url ? linkedinIdFromUrl(url) : null;
+  if (!id) return null;
+
+  const list = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isObject) : []);
+  const experiences = list(raw.experiences ?? raw.experience).slice(0, 25).map((e) => ({
+    title: text(e.title ?? e.position_title ?? e.positionTitle ?? e.position, 160),
+    company: text(e.company ?? e.institution_name ?? e.institutionName ?? e.companyName, 160),
+    fromDate: text(e.fromDate ?? e.from_date ?? e.start_date ?? e.startDate, 40),
+    toDate: text(e.toDate ?? e.to_date ?? e.end_date ?? e.endDate, 40),
+    duration: text(e.duration, 60),
+    location: text(e.location, 120),
+    description: text(e.description, 800),
+  }));
+  const educations = list(raw.educations ?? raw.education).slice(0, 10).map((e) => ({
+    school: text(e.school ?? e.institution_name ?? e.institutionName, 160),
+    degree: text(e.degree, 160),
+    fromDate: text(e.fromDate ?? e.from_date, 40),
+    toDate: text(e.toDate ?? e.to_date, 40),
+    description: text(e.description, 400),
+  }));
+  const certifications = list(raw.certifications ?? raw.certificates)
+    .map((c) => ({ name: text(c.name ?? c.title, 160) ?? "", issuer: text(c.issuer ?? c.organization, 120), issuedDate: text(c.issuedDate ?? c.issued_date, 40) }))
+    .filter((c) => c.name)
+    .slice(0, 20);
+
+  const current = experiences.find((e) => e.title || e.company);
+  const headline = first(raw.headline) ?? (current ? [current.title, current.company].filter(Boolean).join(" at ") || null : null);
+  const contact = contactFrom({ about: raw.about, emails: raw.emails, phones: raw.phones, contact_info: isObject(raw.contacts) ? raw.contacts : undefined });
+  const skills = dedupe([...strings(raw.skills)].map((skill) => skill.slice(0, 60))).slice(0, MAX_SKILLS);
+  const external = contact.urls.filter((u) => !isLinkedIn(u));
+  const personalWebsite = external.find((u) => !SOCIAL_HOSTS.test(u)) ?? null;
+  const connections = typeof raw.connections === "number" && Number.isFinite(raw.connections) ? Math.round(raw.connections) : null;
+
+  return {
+    linkedinId: id,
+    fullName: first(raw.name, raw.fullName, raw.full_name),
+    headline,
+    summary: text(first(raw.about, raw.summary), 4000),
+    location: first(raw.location),
+    avatarUrl: first(raw.avatarUrl, raw.avatar_url, raw.avatar),
+    skills,
+    // Overlapping jobs are merged, so two parallel roles are not counted twice.
+    experienceYears: experienceYearsFrom({ experience: experiences.map((e) => ({ start_date: e.fromDate, end_date: e.toDate })) }, now),
+    emails: contact.emails,
+    phoneNumbers: contact.phones,
+    profileUrl: linkedinUrlFromId(id),
+    personalWebsite,
+    otherLinks: external.filter((u) => u !== personalWebsite),
+    experiences,
+    educations,
+    certifications,
+    connections,
   };
 }

@@ -49,5 +49,7 @@ export interface SearchProvider {
     job: DiscoveryJobInput,
     maxCandidates: number,
     onNewCandidates?: (candidates: SerpCandidate[]) => Promise<void>,
+    /** Called before each search request: waits while the recruiter has paused, and may throw to stop the search. */
+    beforeRun?: () => Promise<void>,
   ): Promise<DiscoveryResult>;
 }

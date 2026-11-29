@@ -416,6 +416,67 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.match(go.headers.get("location") ?? "", /error=google_not_configured/);
   });
 
+  it("extension LinkedIn capture: a full profile is saved with its raw payload, scored again with the full evidence, and private to the HR", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Senior SRE", description: "Kubernetes, Go and AWS reliability.", requiredSkills: ["Kubernetes", "Go", "AWS"], preferredSkills: ["Terraform"], locations: ["Pune"], languages: [], technologies: [], handsOn: [], remoteAllowed: false, experienceYears: 5 } });
+    const jid = job.body.job.id as string;
+    const url = "https://www.linkedin.com/in/asha-rao-capture-1";
+    const full = {
+      linkedinUrl: url, name: "Asha Rao", headline: "Senior SRE at Acme", location: "Pune, India", about: "Platform engineer focused on reliability.",
+      experiences: [{ title: "Senior SRE", company: "Acme", fromDate: "Jan 2019", toDate: "Present", description: "Built a Kubernetes platform on AWS with Go and Terraform; cut incidents by 60%." }, { title: "SRE", company: "Zoho", fromDate: "2015", toDate: "Dec 2018", description: "Ran production Kubernetes clusters." }],
+      educations: [{ school: "COEP", degree: "B.Tech", fromDate: "2011", toDate: "2015" }], skills: ["Kubernetes", "Go", "AWS", "Terraform"], certifications: [{ name: "CKA", issuer: "CNCF" }], emails: ["asha.capture@example.com"], phones: ["+91 98765 43210"],
+    };
+    const r = await agent.call("/linkedin-capture", { jobId: jid, profile: full });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const item = r.body.results[0] as J;
+    assert.equal(item.status, "success", JSON.stringify(item));
+    assert.equal(item.scores.length, 1);
+    assert.ok(item.scores[0].score >= 50, `full evidence earns a real score: ${item.scores[0].score}`);
+    const rows = (await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[];
+    const row = rows.find((x) => x.name === "Asha Rao")!;
+    assert.ok(row, "the candidate is in the job");
+    assert.deepEqual(row.sources, ["linkedin"], "labelled LinkedIn, not GitHub");
+    assert.deepEqual(row.links, [{ source: "linkedin", url }], "View Profile opens LinkedIn");
+    const detail = (await hr(`/api/matches/${row.matchId}`)).body;
+    const dims = detail.evaluation.dimensions;
+    assert.ok(dims.experience.score !== null && dims.projects.status !== "missing", "work history and projects are now evidence");
+    // second capture without contact details: the stored contact data is kept, and it is re-scored
+    const again = await agent.call("/linkedin-capture", { jobId: jid, profiles: [{ linkedinUrl: url, name: "Asha Rao" }, { linkedinUrl: "https://example.com/not-linkedin" }] });
+    assert.equal(again.body.results[0].status, "success");
+    assert.equal(again.body.results[1].status, "failed");
+    // privacy: another HR cannot score into this job, and the single-profile form is accepted too
+    const other = await ext("hr2@xs.com", "correct-horse-2");
+    assert.equal((await other.call("/linkedin-capture", { jobId: jid, profile: full })).status, 404);
+    assert.equal((await agent.call("/linkedin-capture", {})).status, 400);
+  });
+
+  it("LinkedIn queue: only the top candidates still needing a full profile; thin search cards do not count as enriched", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Platform Engineer", description: "Kubernetes and Go.", requiredSkills: ["Kubernetes", "Go"], preferredSkills: [], locations: ["Pune"], languages: [], technologies: [], handsOn: [], remoteAllowed: false, experienceYears: 4 } });
+    const jid = job.body.job.id as string;
+    const card = (n: string, slug: string, headline: string) => ({ linkedinUrl: `https://www.linkedin.com/in/${slug}`, name: n, headline, location: "Pune, India" });
+    const sent = await agent.call("/linkedin-capture", { jobId: jid, profiles: [card("Ravi K", "queue-ravi", "Platform Engineer at Zoho | Kubernetes Go"), card("Meera N", "queue-meera", "Backend Engineer")] });
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
+    const q1 = await agent.call(`/linkedin-queue?jobId=${jid}`);
+    assert.equal(q1.status, 200, JSON.stringify(q1.body));
+    assert.deepEqual(q1.body.top.map((t: J) => t.linkedinId).sort(), ["queue-meera", "queue-ravi"], "cards alone leave everyone in the queue");
+    assert.equal(q1.body.enrichedCount, 0);
+    assert.ok(q1.body.top[0].score >= q1.body.top[1].score, "best score first");
+    assert.equal(q1.body.top[0].linkedinUrl, `https://www.linkedin.com/in/${q1.body.top[0].linkedinId}`);
+    // a FULL capture takes the person out of the queue
+    const full = { ...card("Ravi K", "queue-ravi", "Platform Engineer at Zoho"), experiences: [{ title: "Platform Engineer", company: "Zoho", fromDate: "2019", toDate: "Present", description: "Ran Kubernetes clusters in Go." }], skills: ["Kubernetes", "Go"] };
+    assert.equal((await agent.call("/linkedin-capture", { jobId: jid, profile: full })).body.results[0].status, "success");
+    const q2 = await agent.call(`/linkedin-queue?jobId=${jid}&limit=1`);
+    assert.deepEqual(q2.body.top.map((t: J) => t.linkedinId), ["queue-meera"]);
+    assert.equal(q2.body.enrichedCount, 1);
+    assert.equal(q2.body.total, 2);
+    // private to the owner
+    const other = await ext("hr2@xs.com", "correct-horse-2");
+    assert.equal((await other.call(`/linkedin-queue?jobId=${jid}`)).status, 404);
+    assert.equal((await agent.call(`/linkedin-queue?jobId=nope`)).status, 400);
+    // the people are labelled LinkedIn in the web app
+    const rows = (await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[];
+    assert.ok(rows.every((r) => r.sources.length === 1 && r.sources[0] === "linkedin" && r.links[0].source === "linkedin"));
+  });
+
   it("search runs can be paused, resumed and stopped (play / pause / stop), by their owner only", async () => {
     const job = await hr("/api/jobs", { method: "POST", json: { title: "Control Test", description: "Go on AWS.", requiredSkills: ["Go"], preferredSkills: [], locations: ["Pune"], languages: [], technologies: [], handsOn: [], remoteAllowed: false, experienceYears: 3 } });
     const id = job.body.job.id as string;
@@ -461,7 +522,7 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
 
   it("dashboard and analytics are counted from the database", async () => {
     const dash = (await hr("/api/dashboard")).body;
-    assert.equal(dash.totalCandidates, 5);
+    assert.equal(dash.totalCandidates, 8, "five Naukri people plus the LinkedIn people captured by the extension");
     assert.ok(dash.shortlisted >= 1);
     for (const k of ["totalCandidates", "shortlisted", "pendingReview", "strongMatches"]) assert.equal(typeof dash[k], "number");
     const a = (await hr(`/api/analytics?jobId=${jobId}`)).body;

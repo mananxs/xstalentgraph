@@ -78,6 +78,16 @@ const envSchema = z.object({
   APP_URL: z.string().url().optional(),
   /** Keep e-mail + password login next to Google (default true). Set false to allow Google only. */
   ALLOW_PASSWORD_LOGIN: flag(true),
+  /** Re-judge matches scored by an old engine, once, with the standard AI scoring (queued when the owner opens the job). */
+  AUTO_RESCORE_STALE: flag(true),
+  /** Free LinkedIn discovery: the X-Ray queries run against DuckDuckGo's HTML endpoint (no credits). */
+  ENABLE_DDG_XRAY: flag(true),
+  /** Optional SearXNG instance (JSON format enabled) used by the same free search. */
+  SEARXNG_BASE_URL: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().url().optional()),
+  /** Most X-Ray queries per run for the free engines. Apify keeps its own XRAY_MAX_QUERIES. */
+  FREE_XRAY_MAX_QUERIES: z.coerce.number().int().min(1).max(300).default(100),
+  /** A profile with a successful enrichment newer than this many days is not fetched again. */
+  ENRICHMENT_REFRESH_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   DEV_RECRUITER_EMAIL: z.string().email().default("recruiter@talentgraph.dev"),
   EVAL_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(2),
   /** Run the background worker inside the web server too (default true), so runs never sit in "Queued". */

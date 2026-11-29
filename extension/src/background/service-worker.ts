@@ -214,6 +214,12 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
       return enqueueSave(msg.tabId, msg.cards);
     case "FOCUS_CARD":
       return toTab(msg.tabId, { type: "FOCUS_CARD", domId: msg.domId });
+    case "LINKEDIN_STATUS":
+      return linkedinStatus(msg.slug);
+    case "LINKEDIN_CAPTURE":
+      return linkedinCapture(msg.profiles, msg.kind);
+    case "LINKEDIN_QUEUE":
+      return linkedinQueueForPanel(Boolean(msg.refresh));
     case "AGENT_TICK":
       void agent.tick().catch(() => {});
       return null;
@@ -228,6 +234,85 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
     case "ENSURE_CONTENT":
       return ensureContent(msg.tabId);
   }
+}
+
+/* ───────────── LinkedIn capture (the page the HR has open -> XS-Hunt) ───────────── */
+
+/** Profiles captured per day across all LinkedIn pages. A safety limit, not a quota: it keeps the browser's LinkedIn use human. */
+const LI_CAP = 25;
+interface LiQueue { jobId: string; total: number; enrichedCount: number; top: Array<{ linkedinId: string; linkedinUrl: string; name: string | null; headline: string | null; score: number | null; tier: string | null }> }
+const liQueueCache = new Map<string, { at: number; data: LiQueue }>();
+const todayKey = () => new Date().toISOString().slice(0, 10);
+
+async function liDay(): Promise<{ date: string; count: number }> {
+  const cur = ((await chrome.storage.local.get("linkedin.day"))["linkedin.day"] as { date: string; count: number } | undefined) ?? { date: todayKey(), count: 0 };
+  return cur.date === todayKey() ? cur : { date: todayKey(), count: 0 };
+}
+async function liCaptured(): Promise<Record<string, { at: number; jobId: string | null }>> {
+  return ((await chrome.storage.local.get("linkedin.captured"))["linkedin.captured"] as Record<string, { at: number; jobId: string | null }> | undefined) ?? {};
+}
+async function liActiveJob(): Promise<ActiveJob | null> {
+  return ((await chrome.storage.local.get(K.activeJob))[K.activeJob] as ActiveJob | undefined) ?? null;
+}
+async function liQueue(jobId: string, force = false): Promise<LiQueue> {
+  const hit = liQueueCache.get(jobId);
+  if (!force && hit && Date.now() - hit.at < 60_000) return hit.data;
+  const data = await api<LiQueue>(`/linkedin-queue?jobId=${encodeURIComponent(jobId)}&limit=10`);
+  liQueueCache.set(jobId, { at: Date.now(), data });
+  return data;
+}
+const slugOf = (url: string) => /linkedin\.com\/in\/([^/?#]+)/i.exec(url)?.[1]?.toLowerCase() ?? null;
+
+/** What the page overlay needs to decide: is there an active job, is this profile one of the top ones, how much of today's limit is used. */
+async function linkedinStatus(slug: string) {
+  await getConfig();
+  const day = await liDay();
+  const settings = ((await chrome.storage.local.get(K.settings))[K.settings] as Partial<Settings> | undefined) ?? {};
+  const job = await liActiveJob();
+  const base = { capturedToday: day.count, cap: LI_CAP, auto: settings.linkedinAuto !== false };
+  if (!job) return { ...base, job: null, inQueue: false, alreadyCaptured: false };
+  const queue = await liQueue(job.id).catch(() => null);
+  const done = (await liCaptured())[slug.toLowerCase()];
+  return {
+    ...base,
+    job: { id: job.id, title: job.title },
+    inQueue: Boolean(queue?.top.some((t) => t.linkedinId === slug.toLowerCase())),
+    alreadyCaptured: Boolean(done && done.jobId === job.id && Date.now() - done.at < 30 * 86_400_000),
+  };
+}
+
+/** Sends captured profiles (kind "profile") or basic search cards (kind "card") to XS-Hunt, for the active job if there is one. */
+async function linkedinCapture(profiles: unknown[], kind: "profile" | "card") {
+  await getConfig();
+  const day = await liDay();
+  const full = kind === "profile";
+  if (full && day.count + profiles.length > LI_CAP) throw new BgError(`Daily safety limit reached (${LI_CAP} profiles). Capturing resumes tomorrow.`);
+  const job = await liActiveJob();
+  const r = await api<{ results: Array<{ linkedinUrl: string; status: string; error?: string; scores?: unknown[] }> }>("/linkedin-capture", { ...(job ? { jobId: job.id } : {}), profiles: profiles.slice(0, 25) });
+  if (full) {
+    const ok = r.results.filter((x) => x.status === "success");
+    day.count += ok.length;
+    await chrome.storage.local.set({ "linkedin.day": day });
+    const map = await liCaptured();
+    for (const x of ok) {
+      const s = slugOf(x.linkedinUrl);
+      if (s) map[s] = { at: Date.now(), jobId: job?.id ?? null };
+    }
+    const keep = Object.entries(map).sort((a, b) => b[1].at - a[1].at).slice(0, 400);
+    await chrome.storage.local.set({ "linkedin.captured": Object.fromEntries(keep) });
+  }
+  liQueueCache.clear();
+  return { results: r.results, capturedToday: day.count, cap: LI_CAP };
+}
+
+/** For the side panel: the job's top LinkedIn candidates still waiting for their full profile, plus today's counter. */
+async function linkedinQueueForPanel(refresh: boolean) {
+  await getConfig();
+  const job = await liActiveJob();
+  const day = await liDay();
+  if (!job) return { job: null, top: [] as LiQueue["top"], enrichedCount: 0, total: 0, capturedToday: day.count, cap: LI_CAP };
+  const q = await liQueue(job.id, refresh);
+  return { job: { id: job.id, title: job.title }, top: q.top, enrichedCount: q.enrichedCount, total: q.total, capturedToday: day.count, cap: LI_CAP };
 }
 
 /* ───────────── backend proxy ───────────── */

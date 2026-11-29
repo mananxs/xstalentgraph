@@ -86,6 +86,25 @@ The rule engine (fallback) scores the same factors offline (`src/server/hunt/eva
 * **View Profile** on a candidate card (and in the drawer and talent pool) opens the person's real profile (LinkedIn first, then Naukri / GitHub)
   in a new tab; **Details** opens the full evaluation in XS-Hunt. No link is shown when none was captured.
 
+## LinkedIn: free discovery + extension-powered detail (safer)
+**Discovery (backend, free).** `src/server/sourcing/providers/search/freeXraySearch.ts` runs the X-Ray queries (`xrayQueries.ts`, up to
+`FREE_XRAY_MAX_QUERIES`=100) against DuckDuckGo's HTML endpoint (`ENABLE_DDG_XRAY`, on by default) and, when `SEARXNG_BASE_URL` is set, a SearXNG
+JSON API. Polite by design: sequential requests, a 2.5-6 s random pause, rotating User-Agents, and it gives up quietly on rate limits (a blocked
+engine never fails the run). `runBatch.ts` runs it first, then tops up with the unchanged `ApifySerpProvider` (Apify call parameters untouched), and
+de-duplicates by `linkedinId` before saving. Everyone is saved with `primarySource` `linkedin` and scored.
+
+**Detail (extension, only for the top profiles).** The Chrome extension reads the LinkedIn page *you* have open (your own session; nothing is
+logged in or scraped server-side) and sends it to `POST /api/extension/linkedin-capture`. The side panel lists the job's top LinkedIn candidates
+(`GET /api/extension/linkedin-queue`); **Open next** opens one, the extension captures it once the page has loaded, and the candidate is scored
+again with the full evidence. Safety: it never navigates by itself, only captures the profile you have open, and stops at a daily cap (25).
+Search-result pages can be sent too ("Send visible results"), as thin cards that do not count as enriched. Each capture is kept in
+`candidate_enrichments` (raw payload; `kind` = `profile` or `card`); a full capture is fresh for `ENRICHMENT_REFRESH_DAYS` (30).
+LinkedIn's terms forbid automated collection; reading pages you open yourself at human pace is the lowest-risk way, not a risk-free one.
+
+**Also fixed:** LinkedIn and Cutshort candidates used to be saved without a primary source, so they were labelled GitHub. New rows are labelled
+correctly and migration `20261203000000` repairs old ones. Candidates scored by an old engine are re-judged once with the standard AI scoring when
+their owner opens the job (`AUTO_RESCORE_STALE`).
+
 ## Sign-in, roles and private data
 * **Google sign-in, company accounts only.** Set `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (redirect URI `https://YOUR-SITE/api/auth/google/callback`).
   The server checks the e-mail Google returns: verified, and on `ALLOWED_EMAIL_DOMAIN` (default `xsassociates.com`). Anyone else is refused.

@@ -93,8 +93,9 @@ export function SourcingDialog({ open, onClose, purpose, jobId, onSearchCurrent,
 
   async function createJob(search: boolean) {
     if (!draft || !extraction) return;
-    if (draft.languages.length === 0 && draft.locations.length === 0) {
-      setError(`Add at least one programming language or location, so ${source.name} knows where to look.`);
+    // Any ONE of these gives the search something to work with. Non-programming JDs (data, finance, sales ...) have no language at all.
+    if (draft.languages.length === 0 && draft.locations.length === 0 && draft.requiredSkills.length === 0 && draft.preferredSkills.length === 0) {
+      setError(`Add at least one skill, location or programming language, so ${source.name} knows what to look for.`);
       return;
     }
     setError(null);

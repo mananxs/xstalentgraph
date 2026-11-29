@@ -1,4 +1,20 @@
-# XS-Hunt extension 2.1
+# XS-Hunt extension 2.2
+
+* **LinkedIn capture (new).** `src/content/linkedin.ts` (built to `linkedin.js`) reads the LinkedIn page YOU have open and sends it to XS-Hunt
+  (`POST /api/extension/linkedin-capture`, same pairing / key as Naukri, for the active job). It never logs in, navigates, clicks or opens a page itself.
+  * Profile page (`/in/<slug>`): name, headline, location, about, experiences (title, company, dates, description; grouped roles handled), education,
+    skills, certifications. Found by stable anchor ids / heading text and read as plain text lines, never by LinkedIn's obfuscated class names.
+  * People search (`/search/results/people/`): the visible result cards, sent only when you press the button (kind `card`).
+  * A small status badge (shadow DOM) on the page says what happened and the new score.
+* **Top profiles only (safer).** The side panel's *LinkedIn · top profiles* card lists the job's best LinkedIn candidates still waiting for their full
+  profile (`GET /api/extension/linkedin-queue`). You press **Open** / **Open next**; once the page has loaded the extension captures it (automatic for a
+  top profile, a button for any other). A daily safety limit (25 profiles) applies. Naukri workflows are untouched.
+* `manifest.json`: `https://www.linkedin.com/*` in `host_permissions`, plus a `linkedin.js` content script. It matches the whole site (not just `/in/*`
+  and `/search/results/people/*`) because LinkedIn is a single-page app: navigating from the feed to a profile does not reload the page, so a script
+  limited to those paths would never start. Outside those two routes it does nothing (tested).
+* Build: `npm run build` now also builds `linkedin.js`. Test: `node tests/linkedin.test.cjs` (fixtures imitate LinkedIn's structure; they are NOT live LinkedIn,
+  so check a real profile after loading the extension and tell us what is missing: layouts change).
+
 
 * **Fixes "not connected":** the previous zip shipped an old build at its top level (no `alarms` permission, no page agent), so the browser never
   kept a heartbeat. The zip root is now the built extension itself (`manifest.json` 2.1.0 with `alarms`), nothing else.

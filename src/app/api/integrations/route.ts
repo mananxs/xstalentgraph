@@ -29,9 +29,10 @@ export async function GET(): Promise<Response> {
     const cutshort: IntegrationDto = env.CUTSHORT_API_KEY
       ? { id: "cutshort", name: "Cutshort", status: "connected", detail: "Indian tech talent search; contact details unlocked only for the best matches" }
       : { id: "cutshort", name: "Cutshort", status: "not_connected", detail: "Set CUTSHORT_API_KEY in .env and restart the app." };
-    const linkedin: IntegrationDto = !env.APIFY_API_TOKEN
-      ? { id: "linkedin", name: "LinkedIn", status: "not_connected", detail: "Set APIFY_API_TOKEN in .env and restart the app." }
-      : { id: "linkedin", name: "LinkedIn", status: "connected", detail: "Profiles found with Google X-Ray search (Apify); phone numbers read free from search snippets" };
+    const freeSearch = env.ENABLE_DDG_XRAY || Boolean(env.SEARXNG_BASE_URL);
+    const linkedin: IntegrationDto = !env.APIFY_API_TOKEN && !freeSearch
+      ? { id: "linkedin", name: "LinkedIn", status: "not_connected", detail: "Set ENABLE_DDG_XRAY=true (free) or APIFY_API_TOKEN in .env and restart the app." }
+      : { id: "linkedin", name: "LinkedIn", status: "connected", detail: `Profiles found with X-Ray search (${[freeSearch ? "free search" : "", env.APIFY_API_TOKEN ? "Apify top-up" : ""].filter(Boolean).join(" + ")}); the extension adds full detail for the top profiles` };
 
     const naukriCount = await prisma.candidate.count({ where: { source: "naukri", matchScores: { some: { job: jobScope(recruiter) } } } }).catch(() => 0);
     const beat = await prisma.extensionConnection.findFirst({ where: { recruiterId: recruiter.id }, orderBy: { lastSeenAt: "desc" } }).catch(() => null);

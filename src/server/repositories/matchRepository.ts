@@ -133,16 +133,37 @@ export async function createPendingMatches(params: {
 export async function resetUnscoredMatches(
   jobId: string,
   batchId: string,
-  options: { includeQuickScores?: boolean } = {},
+  options: { includeQuickScores?: boolean; includeStale?: boolean } = {},
 ): Promise<void> {
   // Quick scores (offline fallback) are upgraded to a real AI score when the AI is available again.
   const includeQuick = options.includeQuickScores ?? false;
+  // Stale = scored by an OLD engine: no standard evaluation at all (the old GitHub matcher), or one in the previous dimension format.
+  const includeStale = options.includeStale ?? false;
   await prisma.$executeRaw`
     UPDATE match_scores
     SET "batchId" = ${batchId}::uuid, "status" = 'pending', "error" = NULL, "updatedAt" = now()
     WHERE "jobId" = ${jobId}::uuid
-      AND ("status" IN ('failed', 'pending') OR (${includeQuick} AND "status" = 'completed' AND "model" = 'heuristic'))
+      AND (
+        "status" IN ('failed', 'pending')
+        OR (${includeQuick} AND "status" = 'completed' AND "model" IN ('heuristic', 'xs-hunt-standard'))
+        OR (${includeStale} AND "status" = 'completed' AND "overrideScore" IS NULL AND (
+          "latestEvaluationId" IS NULL
+          OR EXISTS (SELECT 1 FROM candidate_evaluations e WHERE e."id" = match_scores."latestEvaluationId" AND e."dimensions" ? 'career')
+        ))
+      )
   `;
+}
+
+/** How many completed matches of a job were scored by an old engine and need the standard AI scoring (see resetUnscoredMatches). */
+export async function countStaleMatches(jobId: string): Promise<number> {
+  const rows = await prisma.$queryRaw<Array<{ n: number }>>`
+    SELECT COUNT(*)::int AS n
+    FROM match_scores m
+    LEFT JOIN candidate_evaluations e ON e."id" = m."latestEvaluationId"
+    WHERE m."jobId" = ${jobId}::uuid AND m."status" = 'completed' AND m."overrideScore" IS NULL
+      AND (m."latestEvaluationId" IS NULL OR e."dimensions" ? 'career')
+  `;
+  return rows[0]?.n ?? 0;
 }
 
 /** A pending match with the text Gemini needs. */
@@ -155,12 +176,11 @@ export interface PendingEvaluation {
 /** Pending matches of one batch joined with their candidate's profile text (one query). */
 export async function listPendingEvaluations(batchId: string): Promise<PendingEvaluation[]> {
   return prisma.$queryRaw<PendingEvaluation[]>`
-    SELECT m."id" AS "matchId", c."id" AS "candidateId", c."profileText"
+    SELECT m."id" AS "matchId", c."id" AS "candidateId", COALESCE(c."profileText", '') AS "profileText"
     FROM match_scores m
     JOIN candidates c ON c."id" = m."candidateId"
     WHERE m."batchId" = ${batchId}::uuid
       AND m."status" = 'pending'
-      AND c."profileText" IS NOT NULL
     ORDER BY m."createdAt", m."id"
   `;
 }

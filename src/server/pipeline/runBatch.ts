@@ -14,6 +14,7 @@ import { CutshortClient, CutshortError, type CutshortHit } from "@/server/sourci
 import { buildCutshortProfileText } from "@/server/sourcing/providers/cutshort/profile";
 import { buildCutshortSearch } from "@/server/sourcing/providers/cutshort/search";
 import { ApifySerpProvider } from "@/server/sourcing/providers/search/apifySerp";
+import { FreeXraySearchProvider } from "@/server/sourcing/providers/search/freeXraySearch";
 import type { SerpCandidate } from "@/server/sourcing/providers/search/types";
 import { createLogger } from "@/server/logger";
 import { prisma } from "@/server/db";
@@ -78,6 +79,7 @@ const REVIEW_BATCH_SIZE = 5;
  */
 /** Thrown inside the search loop when the recruiter pressed Stop: the search ends, what was found is kept and scored. */
 class SearchStopped extends Error {}
+
 
 export async function runBatch(batch: ClaimedBatch): Promise<void> {
   const log = createLogger("pipeline").child({ batchId: batch.id, jobId: batch.jobId });
@@ -192,7 +194,7 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
   }
 
   // ---- 0. candidates left over from earlier runs (failed or never scored) are scored again first ----
-  await resetUnscoredMatches(batch.jobId, batch.id, { includeQuickScores: matcher.aiAvailable });
+  await resetUnscoredMatches(batch.jobId, batch.id, { includeQuickScores: matcher.aiAvailable, includeStale: true });
   scheduleScoring(await listPendingEvaluations(batch.id));
   await updateBatchCounters(batch.id, { evaluationTotal: scheduledMatchIds.size });
 
@@ -261,6 +263,8 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
     /** Candidates of the current page by database id, so a pending match can be scored from its own snippet. */
     /** Candidates (from Apify or Cutshort) that the free heuristic scores. They are never sent to the AI one by one. */
     const freeScoredIds = new Set<string>();
+    /** linkedinId -> longest snippet already saved in this run (for de-duplication across search engines). */
+    const seenSerp = new Map<string, number>();
     const serpByCandidateId = new Map<string, { serp: SerpCandidate; regexPhone: string | null; storedPhone: string | null }>();
 
     /**
@@ -317,6 +321,17 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
     /** Saves one batch of SERP candidates (idempotent) and starts scoring the new ones right away. */
     async function ingestSerpPage(page: SerpCandidate[]): Promise<void> {
       await searchGate();
+      // Several engines (free X-Ray, Apify) can find the same person: keep ONE per linkedinId. A repeat is only passed on when its snippet grew
+      // (it may carry a phone number or more evidence the first one did not), and only genuinely new people are counted as found.
+      let newPeople = 0;
+      page = page.filter((serp) => {
+        const known = seenSerp.get(serp.linkedinId);
+        if (known !== undefined && serp.snippet.length <= known) return false;
+        if (known === undefined) newPeople += 1;
+        seenSerp.set(serp.linkedinId, serp.snippet.length);
+        return true;
+      });
+      if (page.length === 0) return;
       const parsed = page.map((serp) => {
         // The phone regex runs on the raw title + snippet exactly as Google returned them.
         const regexPhone = extractIndianMobile(`${serp.rawTitle} ${serp.snippet}`);
@@ -353,7 +368,7 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
       await createPendingMatches({ jobId: batch.jobId, batchId: batch.id, candidateIds });
 
       for (const id of candidateIds) freeScoredIds.add(id);
-      await scheduleFreeScoring(saved.length);
+      await scheduleFreeScoring(newPeople);
     }
 
     /**
@@ -447,11 +462,26 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
         })),
       );
     } else {
-      if (useApify && !env.APIFY_API_TOKEN) throw new Error("LinkedIn is switched on but APIFY_API_TOKEN is not set.");
+      const freeOn = env.ENABLE_DDG_XRAY || Boolean(env.SEARXNG_BASE_URL);
+      if (useApify && !env.APIFY_API_TOKEN && !freeOn) throw new Error("LinkedIn is switched on but neither the free search (ENABLE_DDG_XRAY / SEARXNG_BASE_URL) nor APIFY_API_TOKEN is available.");
       if (useCutshort && !env.CUTSHORT_API_KEY) throw new Error("Cutshort is switched on but CUTSHORT_API_KEY is not set.");
       let firstError: unknown;
 
-      if (useApify && env.APIFY_API_TOKEN) {
+      // 1. FREE discovery first (DuckDuckGo / SearXNG, no credits). It never fails the run: a rate-limited engine is dropped and noted.
+      if (useApify && freeOn) {
+        try {
+          const free = new FreeXraySearchProvider({ ddg: env.ENABLE_DDG_XRAY, searxngBaseUrl: env.SEARXNG_BASE_URL, maxQueries: env.FREE_XRAY_MAX_QUERIES });
+          const discovery = await free.discover(job, batch.maxProfiles, ingestSerpPage, searchGate);
+          sourceNotes.push(...free.notes);
+          log.info({ found: discovery.candidates.length, queries: discovery.queriesTried.length }, "free x-ray discovery done");
+        } catch (error) {
+          if (error instanceof SearchStopped) stopped = true;
+          else log.warn({ err: error instanceof Error ? error.message : String(error) }, "free x-ray search failed");
+        }
+      }
+
+      // 2. Apify tops up what is still missing (its parameters are unchanged; it only runs when the free search found less than the cap).
+      if (useApify && env.APIFY_API_TOKEN && !stopped && profilesFound < batch.maxProfiles) {
         try {
           const provider = new ApifySerpProvider({
             apiToken: env.APIFY_API_TOKEN,
@@ -460,7 +490,7 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
             maxPagesPerQuery: env.APIFY_MAX_PAGES_PER_QUERY,
             maxQueries: env.XRAY_MAX_QUERIES,
           });
-          const discovery = await provider.discover(job, batch.maxProfiles, ingestSerpPage, searchGate);
+          const discovery = await provider.discover(job, Math.max(1, batch.maxProfiles - profilesFound), ingestSerpPage, searchGate);
           log.info(
             { found: discovery.candidates.length, queries: discovery.queriesTried.length, perQuery: discovery.resultsPerQuery },
             "linkedin x-ray discovery done",
