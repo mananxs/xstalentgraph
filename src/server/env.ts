@@ -81,8 +81,15 @@ const envSchema = z.object({
   /** Re-judge matches scored by an old engine, once, with the standard AI scoring (queued when the owner opens the job). */
   AUTO_RESCORE_STALE: flag(true),
   /** Free LinkedIn discovery: the X-Ray queries run against DuckDuckGo's HTML endpoint (no credits). */
-  ENABLE_DDG_XRAY: flag(true),
-  ENABLE_BING_XRAY: flag(true),
+  // Scraping Bing / DuckDuckGo from a cloud server (Vercel) is blocked or too slow: off by default. Turn on for a home / VPS server.
+  ENABLE_DDG_XRAY: flag(false),
+  ENABLE_BING_XRAY: flag(false),
+  // Free-tier JSON search APIs: the Vercel-safe free route. Each is used only when its key is set.
+  EXA_API_KEY: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().min(8).optional()),
+  TAVILY_API_KEY: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().min(8).optional()),
+  FIRECRAWL_API_KEY: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().min(8).optional()),
+  BRAVE_SEARCH_API_KEY: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().min(8).optional()),
+  FREE_API_MAX_QUERIES: z.coerce.number().int().min(1).max(100).default(30),
   /** Optional SearXNG instance (JSON format enabled) used by the same free search. */
   SEARXNG_BASE_URL: z.preprocess((v) => (typeof v === "string" && v.trim() === "" ? undefined : v), z.string().url().optional()),
   /** Most X-Ray queries per run for the free engines. Apify keeps its own XRAY_MAX_QUERIES. */

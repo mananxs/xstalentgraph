@@ -159,17 +159,40 @@ const PRONOUNS = /\((?:he|she|they|him|her|them)[^)]*\)/gi;
 const DEGREE_MARK = /^[·•]?\s*(?:1st|2nd|3rd\+?)\b/i;
 const PLACE_HINT = /\b(india|area|region|metropolitan|united (?:states|kingdom|arab)|singapore|germany|canada|australia|bengaluru|bangalore|pune|mumbai|delhi|gurugram|gurgaon|noida|hyderabad|chennai|kolkata|ahmedabad|jaipur|kochi)\b|,/i;
 
+/** "(3) Jane Doe - Senior Engineer - Acme | LinkedIn" -> { name, headline }: the last-resort source when the page's own heading cannot be found. */
+export function readTitleFallback(doc: Document): { name: string | null; headline: string | null } {
+  const raw = clean(doc.querySelector('meta[property="og:title"]')?.getAttribute("content") ?? doc.title ?? "")
+    .replace(/^\(\d+\+?\)\s*/, "")
+    .replace(/\s*[|\-–·]\s*LinkedIn\s*$/i, "");
+  const parts = raw.split(/\s+[-–—|]\s+/).map(clean).filter(Boolean);
+  const name = parts[0]?.replace(PRONOUNS, "").trim() ?? "";
+  if (!name || name.length > 80 || /^linkedin$/i.test(name) || /sign (in|up)|log ?in|join linkedin/i.test(name)) return { name: null, headline: null };
+  return { name, headline: parts.slice(1).join(" - ") || null };
+}
+
+/** The first element of the list that exists: LinkedIn renames classes often, so every key element has several ways to be found. */
+const firstOf = (root: ParentNode, selectors: string[]): Element | null => {
+  for (const sel of selectors) {
+    const el = root.querySelector(sel);
+    if (el) return el;
+  }
+  return null;
+};
+
 export function readTopCard(doc: Document): { name: string | null; headline: string | null; location: string | null } {
   const main = doc.querySelector("main") ?? doc.body;
-  const h1 = main.querySelector("h1");
-  const name = h1 ? clean((linesOf(h1)[0] ?? h1.textContent ?? "").replace(PRONOUNS, "")) || null : null;
-  const card = (h1?.closest("section") ?? h1?.parentElement?.parentElement?.parentElement ?? null) as Element | null;
+  const h1 = firstOf(main, ["h1", "[data-view-name='profile-top-card'] h1", "section h1", "[role='heading'][aria-level='1']"]) ?? firstOf(doc, ["h1.text-heading-xlarge", "h1"]);
+  const fallback = readTitleFallback(doc);
+  const name = (h1 ? clean((linesOf(h1)[0] ?? h1.textContent ?? "").replace(PRONOUNS, "")) || null : null) ?? fallback.name;
+  const card = (h1?.closest("section") ?? h1?.parentElement?.parentElement?.parentElement ?? firstOf(doc, ["[data-view-name='profile-top-card']", "section.pv-top-card", "main section"])) as Element | null;
   // "Pune, India · Contact info" share one line (the link is inline): drop the link text, then the empty bits.
   const lines = linesOf(card).map((l) => clean(l.replace(/\s*[·•]\s*contact info\s*$/i, ""))).filter((l) => l && l !== name && !DEGREE_MARK.test(l) && !/^[·•]/.test(l) && !/^contact info$/i.test(l));
   const cut = lines.findIndex((l) => /\bfollowers\b|\bconnections?\b/i.test(l));
   const head = cut >= 0 ? lines.slice(0, cut) : lines.slice(0, 8);
-  const headline = head.find((l) => l.length > 2 && l.length < 260 && !PRONOUNS.test(l) && !/^(he|she|they)\//i.test(l)) ?? null;
-  const location = head.find((l) => l !== headline && l.length < 90 && PLACE_HINT.test(l) && !/\bat\b.+\|/.test(l)) ?? null;
+  const headline = head.find((l) => l.length > 2 && l.length < 260 && !PRONOUNS.test(l) && !/^(he|she|they)\//i.test(l)) ?? fallback.headline ?? null;
+  const locEl = card ? firstOf(card, ["span.text-body-small.inline", "[data-view-name='profile-top-card-location']", "span[class*='location']"]) : null;
+  const locText = locEl ? clean((linesOf(locEl)[0] ?? "").replace(/\s*[·•]\s*contact info\s*$/i, "")) : "";
+  const location = head.find((l) => l !== headline && l.length < 90 && PLACE_HINT.test(l) && !/\bat\b.+\|/.test(l)) ?? (locText && locText.length < 90 && PLACE_HINT.test(locText) ? locText : null);
   return { name, headline, location };
 }
 
@@ -271,6 +294,37 @@ export function extractProfile(doc: Document, slug: string): LiProfile | null {
     skills: readSkills(doc),
     certifications: readCertifications(doc),
   };
+}
+
+/** The headings LinkedIn gives the side lists of other people. */
+const RELATED_HEADING = /^(people also viewed|more profiles for you|people you may know|explore premium profiles|similar profiles|more people)\b/i;
+
+/**
+ * "People also viewed" / "More profiles for you": other people linked on the profile page you have open. Read only, never clicked or opened;
+ * they are sent as basic (provisional) cards, like search results. The page's own subject is left out.
+ */
+export function extractRelatedProfiles(doc: Document, selfSlug: string): LiCard[] {
+  const seen = new Set<string>([selfSlug.toLowerCase()]);
+  const out: LiCard[] = [];
+  const boxes: Element[] = [];
+  for (const el of Array.from(doc.querySelectorAll("aside, section, div[class*='browsemap'], div[data-view-name*='browsemap'], div[data-view-name*='people-also-viewed']"))) {
+    const heading = linesOf(el.querySelector("h2, h3, [role='heading']") ?? el)[0];
+    if (heading && RELATED_HEADING.test(heading)) boxes.push(el);
+  }
+  for (const box of boxes) {
+    for (const a of Array.from(box.querySelectorAll('a[href*="/in/"]'))) {
+      const slug = slugFromHref(a.getAttribute("href") ?? "");
+      if (!slug || seen.has(slug)) continue;
+      const item = a.closest("li") ?? a.parentElement;
+      const lines = linesOf(item ?? a).filter((l) => !DEGREE_MARK.test(l) && !/^(connect|follow|message|view profile)$/i.test(l) && !/^(\d+ )?(mutual connections?|followers?)\b/i.test(l));
+      const name = lines[0] ? clean(lines[0].replace(PRONOUNS, "").replace(/\s*[·•]\s*(?:1st|2nd|3rd\+?).*$/i, "")) : null;
+      if (!name || /^linkedin member$/i.test(name) || name.length > 80) continue;
+      seen.add(slug);
+      out.push({ linkedinUrl: profileUrl(slug), name, headline: lines[1] && lines[1].length < 260 ? lines[1] : null, location: null, about: null });
+      if (out.length >= 15) return out;
+    }
+  }
+  return out;
 }
 
 /** The visible people-search result cards. Cards without a profile link ("LinkedIn Member") are skipped. */
@@ -413,7 +467,15 @@ async function sendProfile(slug: string, jobTitle: string): Promise<void> {
   if (!r.ok || !item || item.status !== "success") return ui.set(`Not saved: ${esc(r.error ?? item?.error ?? "unknown error")}`);
   const sc = item.scores?.[0];
   doneFor = location.pathname;
-  ui.set(`Captured for <b>${esc(jobTitle)}</b>${sc ? `. New score <b>${sc.score}</b> (${esc(sc.tier)})` : ""}. ${profile.experiences.length} roles, ${profile.skills.length} skills read. Today: ${r.data!.capturedToday}/${r.data!.cap}.`);
+  const related = extractRelatedProfiles(document, slug);
+  let relatedNote = "";
+  if (related.length > 0) {
+    // Basic cards only (name + headline); the extension never opens or clicks them.
+    const rr = await send<CaptureReply>({ type: "LINKEDIN_CAPTURE", kind: "card", profiles: related });
+    const saved = rr.ok && rr.data ? rr.data.results.filter((x) => x.status === "success").length : 0;
+    if (saved > 0) relatedNote = ` ${saved} related people ("People also viewed") added as basic cards.`;
+  }
+  ui.set(`Captured for <b>${esc(jobTitle)}</b>${sc ? `. New score <b>${sc.score}</b> (${esc(sc.tier)})` : ""}. ${profile.experiences.length} roles, ${profile.skills.length} skills read. Today: ${r.data!.capturedToday}/${r.data!.cap}.${relatedNote}`);
 }
 
 async function sendCards(cards: LiCard[]): Promise<void> {
@@ -427,13 +489,38 @@ async function sendCards(cards: LiCard[]): Promise<void> {
 
 declare global {
   interface Window {
-    __XS_LINKEDIN__?: { extractProfile: typeof extractProfile; extractSearchCards: typeof extractSearchCards; classify: typeof classify; linesOf: typeof linesOf };
+    __XS_LINKEDIN__?: { extractProfile: typeof extractProfile; extractRelatedProfiles: typeof extractRelatedProfiles; extractSearchCards: typeof extractSearchCards; classify: typeof classify; linesOf: typeof linesOf };
   }
 }
 
 // Test hook (pure functions only) + start the watcher. LinkedIn is a single-page app, so the URL is polled instead of relying on page loads.
-window.__XS_LINKEDIN__ = { extractProfile, extractSearchCards, classify, linesOf };
+window.__XS_LINKEDIN__ = { extractProfile, extractRelatedProfiles, extractSearchCards, classify, linesOf };
 if (!(window as unknown as { __XS_LI_NO_RUN__?: boolean }).__XS_LI_NO_RUN__) {
   setInterval(() => void tick(), 1500);
   void tick();
+  // Buttons in the side panel ("Send visible results" / "Capture this profile") do the same as the small on-page overlay.
+  try {
+    chrome.runtime.onMessage.addListener((msg: { type?: string }, _sender, reply) => {
+      if (msg?.type === "XS_LI_PAGE") {
+        const route = classify(location.pathname);
+        reply({ ok: true, kind: route?.kind ?? null, people: route?.kind === "search" ? extractSearchCards(document).length : 0 });
+        return;
+      }
+      if (msg?.type === "XS_LI_SEND_CARDS") {
+        const cards = extractSearchCards(document);
+        if (cards.length === 0) return void reply({ ok: false, error: "No people results are visible on this page yet. Scroll a little and try again." });
+        void sendCards(cards).then(() => reply({ ok: true, count: cards.length }));
+        return true;
+      }
+      if (msg?.type === "XS_LI_CAPTURE_PROFILE") {
+        const route = classify(location.pathname);
+        if (!route || route.kind !== "profile") return void reply({ ok: false, error: "Open a LinkedIn profile (linkedin.com/in/...) first." });
+        void sendProfile(route.slug, "your active job").then(() => reply({ ok: true }));
+        return true;
+      }
+      return;
+    });
+  } catch {
+    /* extension context gone: the page must be reloaded */
+  }
 }

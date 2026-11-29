@@ -1,5 +1,6 @@
 "use client";
 
+import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { ChevronDown, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -260,7 +261,7 @@ function EditJd({ open, job, onClose, onSaved }: { open: boolean; job: JobDetail
         <div className="grid gap-3 sm:grid-cols-2">
           <ChipInput label="Required skills" values={d.requiredSkills} onChange={(v) => setD({ ...d, requiredSkills: v })} />
           <ChipInput label="Preferred skills" values={d.preferredSkills} onChange={(v) => setD({ ...d, preferredSkills: v })} />
-          <ChipInput label="Locations" values={d.locations} onChange={(v) => setD({ ...d, locations: v })} />
+          <LocationAutocomplete label="Locations" values={d.locations} onChange={(v) => setD({ ...d, locations: v })} />
           <label className="block text-xs font-medium text-zinc-700">Experience (years)<input className={`${inputClass} mt-1`} inputMode="decimal" value={d.experienceYears ?? ""} onChange={(e) => setD({ ...d, experienceYears: e.target.value === "" ? null : Number(e.target.value) })} /></label>
         </div>
         {error && <Notice>{error}</Notice>}

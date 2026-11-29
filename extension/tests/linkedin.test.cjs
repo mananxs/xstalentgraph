@@ -47,6 +47,15 @@ const stub = (cfg) => `
   ok(prof.educations.length === 1 && prof.educations[0].school === "College of Engineering Pune" && /BTech/.test(prof.educations[0].degree) && prof.educations[0].fromDate === "2011" && prof.educations[0].toDate === "2015", "education", JSON.stringify(prof.educations));
   ok(JSON.stringify(prof.skills) === JSON.stringify(["Kubernetes", "Go"]), "skills de-duplicated, first line only", JSON.stringify(prof.skills));
   ok(prof.certifications.length === 1 && /CKA/.test(prof.certifications[0].name) && prof.certifications[0].issuer === "CNCF" && prof.certifications[0].issuedDate === "Mar 2022", "certification", JSON.stringify(prof.certifications));
+  const rel = await page.evaluate(() => window.__XS_LINKEDIN__.extractRelatedProfiles(document, "asha-rao-12"));
+  ok(rel.length === 2 && rel[0].linkedinUrl === "https://www.linkedin.com/in/ravi-k-77" && rel[0].name === "Ravi Kumar" && rel[0].headline === "Staff SRE at Zoho", "People also viewed: name + headline, tracking removed", JSON.stringify(rel));
+  ok(rel[1].linkedinUrl === "https://www.linkedin.com/in/meera-s-9" && !rel.some((r) => /asha-rao/.test(r.linkedinUrl)), "relative links read, the page's own person left out", JSON.stringify(rel));
+  const noH1 = await page.evaluate(() => {
+    document.querySelectorAll("h1").forEach((h) => h.remove());
+    document.title = "(7) Asha Rao - Senior SRE at Acme | LinkedIn";
+    return window.__XS_LINKEDIN__.extractProfile(document, "asha-rao-12");
+  });
+  ok(noH1 && noH1.name === "Asha Rao" && /Senior SRE at Acme/.test(noH1.headline ?? ""), "no heading on the page: name + headline from the page title", JSON.stringify(noH1 && [noH1.name, noH1.headline]));
   const route = await page.evaluate(() => [window.__XS_LINKEDIN__.classify("/in/Foo-Bar/"), window.__XS_LINKEDIN__.classify("/in/x/details/experience/"), window.__XS_LINKEDIN__.classify("/search/results/people/?keywords=sre"), window.__XS_LINKEDIN__.classify("/feed/")]);
   ok(route[0]?.kind === "profile" && route[0].slug === "foo-bar" && route[1] === null && route[2]?.kind === "search" && route[3] === null, "route detection", JSON.stringify(route));
   await page.close();

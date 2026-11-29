@@ -34,11 +34,11 @@ export function useStorage<T>(area: "local" | "session", key: string | null): T 
 }
 
 /** The active tab in the current window, kept in sync (the side panel is shared across tabs). */
-export function useActiveTab(): { tabId: number | null; onResdex: boolean } {
-  const [state, setState] = useState<{ tabId: number | null; onResdex: boolean }>({ tabId: null, onResdex: false });
+export function useActiveTab(): { tabId: number | null; onResdex: boolean; url: string } {
+  const [state, setState] = useState<{ tabId: number | null; onResdex: boolean; url: string }>({ tabId: null, onResdex: false, url: "" });
   const refresh = useCallback(async () => {
     const [t] = await chrome.tabs.query({ active: true, currentWindow: true });
-    setState({ tabId: t?.id ?? null, onResdex: !!t?.url?.startsWith("https://resdex.naukri.com/") });
+    setState({ tabId: t?.id ?? null, onResdex: !!t?.url?.startsWith("https://resdex.naukri.com/"), url: t?.url ?? "" });
   }, []);
   useEffect(() => {
     void refresh();

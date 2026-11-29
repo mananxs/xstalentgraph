@@ -1,7 +1,8 @@
 import { createLogger } from "@/server/logger";
 import { parseSerpItems } from "./apifySerp";
 import type { DiscoveryJobInput, DiscoveryResult, SearchProvider, SerpCandidate } from "./types";
-import { buildMicroQueries, OVERSEAS } from "./xrayQueries";
+import { primaryLocation } from "@/shared/locations";
+import { buildMicroQueries } from "./xrayQueries";
 
 /**
  * FREE LinkedIn discovery: the same Google-style X-Ray queries as the Apify provider (xrayQueries.ts), run against engines that cost no credits:
@@ -29,9 +30,22 @@ const DEFAULT_MIN_DELAY_MS = 2500;
 const DEFAULT_MAX_DELAY_MS = 6000;
 /** After this many blocked answers in a row an engine is dropped for the rest of the run. */
 const MAX_CONSECUTIVE_BLOCKS = 2;
-const BACKOFF_MS = 20_000;
 
 export interface FreeXrayOptions {
+  /** Fast JSON search APIs (free tiers). Each one is used only when its key is given. They are the Vercel-safe route. */
+  exaApiKey?: string;
+  tavilyApiKey?: string;
+  firecrawlApiKey?: string;
+  braveApiKey?: string;
+  /** Requests in flight at once for the JSON APIs. Default 4. */
+  concurrency?: number;
+  /** Timeout of one API request. Default 8000 ms. */
+  requestTimeoutMs?: number;
+  /** Total time the free search may take, scrapers included, so the Apify top-up and scoring keep their share of the function's time. Default 25000 ms. */
+  budgetMs?: number;
+  /** Most queries sent to the JSON APIs per run (free tiers are small). Default 30. */
+  apiMaxQueries?: number;
+  now?: () => number;
   /** Bing HTML. Default true (it is tried first: DuckDuckGo often refuses cloud servers). */
   bing?: boolean;
   /** DuckDuckGo HTML. Default true. */
@@ -236,31 +250,152 @@ export class FreeXraySearchProvider implements SearchProvider {
     return list;
   }
 
+  /** The free JSON search APIs whose keys are set. */
+  private apiEngines(): ApiEngine[] {
+    const o = this.options;
+    const timeout = (left: number) => AbortSignal.timeout(Math.max(500, Math.min(o.requestTimeoutMs ?? 8000, left)));
+    const json = async (res: Response): Promise<unknown> => {
+      if (!res.ok) throw new ApiFail(res.status, (await res.text().catch(() => "")).slice(0, 120));
+      return res.json().catch(() => null);
+    };
+    const rows = (list: unknown, map: (r: Record<string, unknown>) => RawResult): RawResult[] =>
+      Array.isArray(list) ? list.filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null).map(map).filter((r) => r.url) : [];
+    const str = (v: unknown): string => (typeof v === "string" ? v : "");
+    const out: ApiEngine[] = [];
+    const add = (name: string, label: string, search: ApiEngine["search"], minGapMs = 0): void => {
+      out.push({ name, label, search, minGapMs, nextSlot: 0, queries: 0, profiles: 0, errors: 0, strikes: 0, off: false, lastError: "" });
+    };
+    if (o.exaApiKey) {
+      add("exa", "Exa", async (query, left) => {
+        const res = await this.fetchImpl("https://api.exa.ai/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-api-key": o.exaApiKey!, Authorization: `Bearer ${o.exaApiKey}` },
+          body: JSON.stringify({ query: plainQuery(query), numResults: 10, includeDomains: ["linkedin.com"], type: "auto" }),
+          signal: timeout(left),
+        });
+        const body = (await json(res)) as { results?: unknown } | null;
+        return rows(body?.results, (r) => ({ title: str(r.title), url: str(r.url), description: str(r.text) || str(r.summary) || (Array.isArray(r.highlights) ? r.highlights.join(" ") : "") }));
+      });
+    }
+    if (o.tavilyApiKey) {
+      add("tavily", "Tavily", async (query, left) => {
+        const res = await this.fetchImpl("https://api.tavily.com/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${o.tavilyApiKey}` },
+          body: JSON.stringify({ api_key: o.tavilyApiKey, query: plainQuery(query), max_results: 10, include_domains: ["linkedin.com"] }),
+          signal: timeout(left),
+        });
+        const body = (await json(res)) as { results?: unknown } | null;
+        return rows(body?.results, (r) => ({ title: str(r.title), url: str(r.url), description: str(r.content) }));
+      });
+    }
+    if (o.firecrawlApiKey) {
+      add("firecrawl", "Firecrawl", async (query, left) => {
+        const res = await this.fetchImpl("https://api.firecrawl.dev/v1/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${o.firecrawlApiKey}` },
+          body: JSON.stringify({ query, limit: 10 }),
+          signal: timeout(left),
+        });
+        const body = (await json(res)) as { data?: unknown } | null;
+        return rows(body?.data, (r) => ({ title: str(r.title), url: str(r.url), description: str(r.description) || str(r.snippet) }));
+      });
+    }
+    if (o.braveApiKey) {
+      // Brave's free plan allows about one request a second, so its requests are spaced 1.1 s apart (the other engines are not delayed).
+      add("brave", "Brave", async (query, left) => {
+        const res = await this.fetchImpl(`https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: "10" })}`, {
+          headers: { Accept: "application/json", "X-Subscription-Token": o.braveApiKey! },
+          signal: timeout(left),
+        });
+        const body = (await json(res)) as { web?: { results?: unknown } } | null;
+        return rows(body?.web?.results, (r) => ({ title: str(r.title), url: str(r.url), description: str(r.description) }));
+      }, 1100);
+    }
+    return out;
+  }
+
+  /** Adds parsed results to `found`; returns the candidates that are new or got more text. */
+  private merge(results: RawResult[], query: string, found: Map<string, SerpCandidate>, maxCandidates: number, fresh: SerpCandidate[]): number {
+    let added = 0;
+    const parsed = parseSerpItems([{ searchQuery: { term: query }, organicResults: results.map((r) => ({ title: r.title, url: r.url, description: r.description })) }]);
+    for (const candidate of parsed) {
+      const known = found.get(candidate.linkedinId);
+      if (known) {
+        if (candidate.snippet && !known.snippet.includes(candidate.snippet)) {
+          known.snippet = `${known.snippet} ${candidate.snippet}`.trim().slice(0, 3000);
+          if (!fresh.includes(known)) fresh.push(known);
+        }
+        continue;
+      }
+      if (found.size >= maxCandidates) break;
+      found.set(candidate.linkedinId, candidate);
+      fresh.push(candidate);
+      added += 1;
+    }
+    return added;
+  }
+
   async discover(
     job: DiscoveryJobInput,
     maxCandidates: number,
     onNewCandidates?: (candidates: SerpCandidate[]) => Promise<void>,
     beforeRun?: () => Promise<void>,
   ): Promise<DiscoveryResult> {
+    const now = this.options.now ?? Date.now;
+    const deadline = now() + (this.options.budgetMs ?? 25_000);
     const queries = buildMicroQueries(job, { maxQueries: this.options.maxQueries ?? 100 });
-    const abroad = job.locations.some((l) => OVERSEAS.some((c) => [...c.names, ...c.aliases.map((a) => a.toLowerCase())].includes(l.split(/[,/]/)[0]!.trim().toLowerCase())));
+    const where = primaryLocation(job.locations);
+    const abroad = where.known && where.countryCode !== null && where.countryCode !== "IN";
     this.region = abroad ? "wt-wt" : "in-en";
-    const engines = this.engines();
     const found = new Map<string, SerpCandidate>(); // insertion order = rank order
     const queriesTried: string[] = [];
     const resultsPerQuery: number[] = [];
-    if (engines.length === 0) return { candidates: [], queriesTried, resultsPerQuery };
+    const flush = async (fresh: SerpCandidate[]): Promise<void> => {
+      // Outside any try block on purpose: a failure here is the recruiter pressing Stop, or a real saving error.
+      if (fresh.length > 0 && onNewCandidates) await onNewCandidates(fresh);
+    };
 
+    // ── 1. JSON APIs: concurrent, short timeouts, no sleeps (the route that works from Vercel).
+    const apis = this.apiEngines();
+    if (apis.length > 0) {
+      const apiQueries = queries.slice(0, Math.max(1, this.options.apiMaxQueries ?? 30));
+      const width = Math.max(1, this.options.concurrency ?? 4);
+      let cursor = 0;
+      while (cursor < apiQueries.length && found.size < maxCandidates && now() < deadline && apis.some((a) => !a.off)) {
+        if (beforeRun) await beforeRun(); // Pause waits here; Stop throws here
+        const wave = apiQueries.slice(cursor, cursor + width);
+        const base = cursor;
+        cursor += wave.length;
+        const answers = await Promise.all(wave.map((query, i) => this.askApis(apis, base + i, query, deadline, now)));
+        const fresh: SerpCandidate[] = [];
+        wave.forEach((query, i) => {
+          const results = answers[i];
+          if (!results) return;
+          queriesTried.push(query);
+          resultsPerQuery.push(this.merge(results, query, found, maxCandidates, fresh));
+        });
+        await flush(fresh);
+      }
+      this.notes.push(
+        `Free search APIs: ${apis.map((a) => `${a.label} ${a.queries} queries, ${a.profiles} profiles${a.errors ? `, ${a.errors} failed${a.lastError ? ` (${a.lastError})` : ""}` : ""}${a.off ? ", stopped" : ""}`).join("; ")}. ${found.size} unique profiles.`,
+      );
+    }
+
+    // ── 2. Scraping engines (Bing / DuckDuckGo / SearXNG): opt-in, sequential and polite, and only with the time that is left.
+    const engines = found.size < maxCandidates ? this.engines() : [];
     for (const query of queries) {
-      if (found.size >= maxCandidates) break;
+      if (engines.length === 0 || found.size >= maxCandidates || now() >= deadline) break;
       const live = engines.filter((e) => !e.off);
       if (live.length === 0) break; // every free engine is rate limited: keep what we have, Apify tops up
-      if (beforeRun) await beforeRun(); // Pause waits here; Stop throws here (deliberately not caught)
+      if (beforeRun) await beforeRun();
+      if (queriesTried.includes(query)) continue;
 
       queriesTried.push(query);
       const fresh: SerpCandidate[] = [];
       let added = 0;
       for (const engine of live) {
+        if (now() >= deadline) break;
         await this.pause();
         this.requests += 1;
         let results: RawResult[] | "blocked";
@@ -276,35 +411,102 @@ export class FreeXraySearchProvider implements SearchProvider {
             engine.off = true;
             this.notes.push(`${engine.name === "duckduckgo" ? "DuckDuckGo" : engine.name === "bing" ? "Bing" : "SearXNG"} limited the free search, so it was stopped for this run.`);
             log.warn({ engine: engine.name }, "free x-ray engine switched off for this run");
-          } else {
-            await this.sleep(BACKOFF_MS); // one grace retry of the NEXT query after a cool-down
           }
           continue;
         }
         engine.blocks = 0;
-        // Same parser as the Apify provider: only real /in/ profiles survive, name / headline / location come from the title and snippet.
-        const parsed = parseSerpItems([{ searchQuery: { term: query }, organicResults: results.map((r) => ({ title: r.title, url: r.url, description: r.description })) }]);
-        for (const candidate of parsed) {
-          const known = found.get(candidate.linkedinId);
-          if (known) {
-            if (candidate.snippet && !known.snippet.includes(candidate.snippet)) {
-              known.snippet = `${known.snippet} ${candidate.snippet}`.trim().slice(0, 3000);
-              if (!fresh.includes(known)) fresh.push(known);
-            }
-            continue;
-          }
-          if (found.size >= maxCandidates) break;
-          found.set(candidate.linkedinId, candidate);
-          fresh.push(candidate);
-          added += 1;
-        }
+        added += this.merge(results, query, found, maxCandidates, fresh);
       }
       resultsPerQuery.push(added);
-      // Outside any try block on purpose: a failure here is the recruiter pressing Stop, or a real saving error.
-      if (fresh.length > 0 && onNewCandidates) await onNewCandidates(fresh);
+      await flush(fresh);
     }
-    if (found.size === 0 && queriesTried.length > 0 && this.notes.length === 0) this.notes.push(`The free search tried ${queriesTried.length} queries and got no LinkedIn profiles back (the search engines may be returning nothing to this server).`);
+    if (found.size === 0 && queriesTried.length > 0 && this.notes.length === 0) {
+      this.notes.push(`The free search tried ${queriesTried.length} queries and got no LinkedIn profiles back.`);
+    }
+    if (apis.length === 0 && engines.length === 0) {
+      this.notes.push("No free search is configured: set EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY or BRAVE_SEARCH_API_KEY (free tiers) in the environment.");
+    }
     log.info({ found: found.size, queries: queriesTried.length, notes: this.notes }, "free x-ray discovery done");
     return { candidates: [...found.values()], queriesTried, resultsPerQuery };
   }
+
+  /**
+   * One query to the JSON APIs: the engine whose turn it is (round robin, so free quotas are shared), then the others if it fails.
+   * Returns null when nobody could answer. Never throws.
+   */
+  private async askApis(apis: ApiEngine[], index: number, query: string, deadline: number, now: () => number): Promise<RawResult[] | null> {
+    const live = apis.filter((a) => !a.off);
+    if (live.length === 0) return null;
+    for (let k = 0; k < live.length; k++) {
+      const engine = live[(index + k) % live.length]!;
+      if (engine.off) continue;
+      const left = deadline - now();
+      if (left < 500) return null;
+      try {
+        if (engine.minGapMs > 0) {
+          // Reserve the next free slot synchronously, then wait for it.
+          const slot = Math.max(now(), engine.nextSlot);
+          engine.nextSlot = slot + engine.minGapMs;
+          const wait = slot - now();
+          if (wait > 0) {
+            if (wait > left - 500) continue; // not enough time left for this engine
+            await this.sleep(wait);
+          }
+        }
+        engine.queries += 1;
+        const results = await engine.search(query, deadline - now());
+        engine.strikes = 0;
+        engine.profiles += results.filter((r) => /linkedin\.com\/in\//i.test(r.url)).length;
+        return results;
+      } catch (error) {
+        engine.errors += 1;
+        const status = error instanceof ApiFail ? error.status : 0;
+        engine.lastError = status ? `HTTP ${status}` : error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network error";
+        engine.strikes += 1;
+        // A wrong key or a used-up free quota will not fix itself during the run: stop asking this engine at once.
+        if ([401, 402, 403, 429].includes(status) || engine.strikes >= 3) engine.off = true;
+        log.warn({ engine: engine.name, err: engine.lastError }, "free search API failed");
+      }
+    }
+    return null;
+  }
+}
+
+class ApiFail extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`HTTP ${status} ${detail}`);
+  }
+}
+
+interface ApiEngine {
+  name: string;
+  label: string;
+  search: (query: string, msLeft: number) => Promise<RawResult[]>;
+  /** Minimum gap between this engine's requests (Brave's free plan: 1 per second). */
+  minGapMs: number;
+  nextSlot: number;
+  queries: number;
+  profiles: number;
+  errors: number;
+  strikes: number;
+  off: boolean;
+  lastError: string;
+}
+
+/** The X-ray query as plain words, for engines that do not understand operators: no site:, no -intitle:, no OR groups. */
+export function plainQuery(query: string): string {
+  const words = query
+    .replace(/\bsite:\S+/gi, " ")
+    .replace(/-\w+:"[^"]*"/g, " ")
+    .replace(/-\w+:\S+/g, " ")
+    .replace(/\bOR\b/g, " ")
+    .replace(/[()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `LinkedIn profile ${words}`.slice(0, 380);
+}
+
+/** True when at least one free search route is configured (used to decide whether a LinkedIn run can start without Apify). */
+export function freeSearchConfigured(env: { ENABLE_DDG_XRAY?: boolean; ENABLE_BING_XRAY?: boolean; SEARXNG_BASE_URL?: string; EXA_API_KEY?: string; TAVILY_API_KEY?: string; FIRECRAWL_API_KEY?: string; BRAVE_SEARCH_API_KEY?: string }): boolean {
+  return Boolean(env.EXA_API_KEY || env.TAVILY_API_KEY || env.FIRECRAWL_API_KEY || env.BRAVE_SEARCH_API_KEY || env.SEARXNG_BASE_URL || env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY);
 }

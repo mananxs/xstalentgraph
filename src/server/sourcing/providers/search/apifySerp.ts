@@ -1,3 +1,4 @@
+import { primaryLocation } from "@/shared/locations";
 import { createLogger } from "@/server/logger";
 import { linkedinIdFromUrl, linkedinUrlFromId } from "@/server/linkedin/profileMapper";
 import type { DiscoveryJobInput, DiscoveryResult, SearchProvider, SerpCandidate } from "./types";
@@ -152,11 +153,14 @@ export class ApifySerpProvider implements SearchProvider {
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly log = createLogger("serp");
+  /** Google market for this run, from the job's location: "in" (the default market when the job names no place), an ISO code, or null = worldwide. */
+  private countryCode: string | null;
 
   constructor(private readonly options: ApifySerpOptions) {
     if (!options.apiToken) throw new SerpError("APIFY_API_TOKEN is not configured.");
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.countryCode = options.countryCode ?? "in";
   }
 
   /** One actor run for a batch of queries. Retries once on 429 / 5xx. */
@@ -167,7 +171,8 @@ export class ApifySerpProvider implements SearchProvider {
       queries: queries.join("\n"),
       resultsPerPage: this.options.resultsPerPage ?? DEFAULT_RESULTS_PER_PAGE,
       maxPagesPerQuery: this.options.maxPagesPerQuery ?? DEFAULT_MAX_PAGES_PER_QUERY,
-      countryCode: this.options.countryCode ?? "in",
+      // Only the Google market changes; every limit above is untouched. Omitted (worldwide) for Remote jobs and places outside the dataset.
+      ...(this.countryCode ? { countryCode: this.countryCode } : {}),
       languageCode: "en",
       mobileResults: false,
       saveHtml: false,
@@ -200,6 +205,10 @@ export class ApifySerpProvider implements SearchProvider {
     beforeRun?: () => Promise<void>,
   ): Promise<DiscoveryResult> {
     const queries = buildMicroQueries(job, { maxQueries: this.options.maxQueries ?? DEFAULT_MAX_MICRO_QUERIES });
+    if (this.options.countryCode === undefined && job.locations.some((l) => l.trim())) {
+      const place = primaryLocation(job.locations);
+      this.countryCode = place.known && place.countryCode ? place.countryCode.toLowerCase() : null;
+    }
     const perRun = Math.max(1, this.options.queriesPerRun ?? DEFAULT_QUERIES_PER_RUN);
     const found = new Map<string, SerpCandidate>(); // insertion order = rank order
     const queriesTried: string[] = [];

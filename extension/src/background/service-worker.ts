@@ -240,6 +240,8 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
 
 /** Profiles captured per day across all LinkedIn pages. A safety limit, not a quota: it keeps the browser's LinkedIn use human. */
 const LI_CAP = 25;
+/** Profiles per request to /linkedin-capture (each is re-scored by the AI, and the host allows 60 s per request). */
+const LI_CHUNK = 5;
 interface LiQueue { jobId: string; total: number; enrichedCount: number; top: Array<{ linkedinId: string; linkedinUrl: string; name: string | null; headline: string | null; score: number | null; tier: string | null }> }
 const liQueueCache = new Map<string, { at: number; data: LiQueue }>();
 const todayKey = () => new Date().toISOString().slice(0, 10);
@@ -288,7 +290,22 @@ async function linkedinCapture(profiles: unknown[], kind: "profile" | "card") {
   const full = kind === "profile";
   if (full && day.count + profiles.length > LI_CAP) throw new BgError(`Daily safety limit reached (${LI_CAP} profiles). Capturing resumes tomorrow.`);
   const job = await liActiveJob();
-  const r = await api<{ results: Array<{ linkedinUrl: string; status: string; error?: string; scores?: unknown[] }> }>("/linkedin-capture", { ...(job ? { jobId: job.id } : {}), profiles: profiles.slice(0, 25) });
+  type Res = { results: Array<{ linkedinUrl: string; status: string; error?: string; scores?: unknown[] }> };
+  // Each profile is saved AND scored again by the AI on the server, and a request must finish inside the host's 60 s limit:
+  // so profiles go 5 at a time, one request after another, with progress the side panel shows.
+  const r: Res = { results: [] };
+  const total = Math.min(profiles.length, 200);
+  const setProgress = (done: number, active: boolean) => chrome.storage.local.set({ "linkedin.progress": { done, total, active, kind, at: Date.now() } }).catch(() => {});
+  await setProgress(0, true);
+  try {
+    for (let i = 0; i < total; i += LI_CHUNK) {
+      const part = await api<Res>("/linkedin-capture", { ...(job ? { jobId: job.id } : {}), profiles: profiles.slice(i, Math.min(i + LI_CHUNK, total)) });
+      r.results.push(...part.results);
+      await setProgress(Math.min(i + LI_CHUNK, total), true);
+    }
+  } finally {
+    await setProgress(r.results.length, false);
+  }
   if (full) {
     const ok = r.results.filter((x) => x.status === "success");
     day.count += ok.length;

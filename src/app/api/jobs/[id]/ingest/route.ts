@@ -4,6 +4,7 @@ import { ApiError, handleRoute, jsonOk } from "@/server/api/http";
 import { requireJobAccess } from "@/server/api/guards";
 import { getEnv } from "@/server/env";
 import { normaliseLinkedInUrls } from "@/server/linkedin/profileMapper";
+import { freeSearchConfigured } from "@/server/sourcing/providers/search/freeXraySearch";
 import { createQueuedBatch } from "@/server/repositories/batchRepository";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     // else Cutshort if its key is set, else GitHub.
     const env = getEnv();
     // LinkedIn works with the free search (DuckDuckGo / SearXNG) even without an Apify token; Apify only tops it up.
-    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN) || env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY || Boolean(env.SEARXNG_BASE_URL), cutshort: Boolean(env.CUTSHORT_API_KEY) };
+    const configured = { linkedin: Boolean(env.APIFY_API_TOKEN) || freeSearchConfigured(env), cutshort: Boolean(env.CUTSHORT_API_KEY) };
     const requested = body.sources ?? (body.source ? [body.source] : []);
 
     let chosen: Array<"github" | "linkedin" | "cutshort">;
@@ -63,7 +64,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     else chosen = requested.filter((source): source is "linkedin" | "cutshort" => source !== "github");
 
     if (!linkedinUrls && chosen.includes("linkedin") && !configured.linkedin) {
-      throw new ApiError(400, "LinkedIn search is switched off. Set ENABLE_DDG_XRAY=true (free) or APIFY_API_TOKEN in .env and restart.");
+      throw new ApiError(400, "LinkedIn search is switched off. Set a free search key (EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY or BRAVE_SEARCH_API_KEY) or APIFY_API_TOKEN, then redeploy.");
     }
     if (chosen.includes("cutshort") && !configured.cutshort) {
       throw new ApiError(400, "Cutshort is not configured. Set CUTSHORT_API_KEY in .env and restart.");

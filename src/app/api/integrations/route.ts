@@ -1,3 +1,4 @@
+import { freeSearchConfigured } from "@/server/sourcing/providers/search/freeXraySearch";
 import { jobWhere as jobScope } from "@/server/access";
 import { handleRoute, jsonOk } from "@/server/api/http";
 import { requireRecruiter } from "@/server/auth";
@@ -29,9 +30,9 @@ export async function GET(): Promise<Response> {
     const cutshort: IntegrationDto = env.CUTSHORT_API_KEY
       ? { id: "cutshort", name: "Cutshort", status: "connected", detail: "Indian tech talent search; contact details unlocked only for the best matches" }
       : { id: "cutshort", name: "Cutshort", status: "not_connected", detail: "Set CUTSHORT_API_KEY in .env and restart the app." };
-    const freeSearch = env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY || Boolean(env.SEARXNG_BASE_URL);
+    const freeSearch = freeSearchConfigured(env);
     const linkedin: IntegrationDto = !env.APIFY_API_TOKEN && !freeSearch
-      ? { id: "linkedin", name: "LinkedIn", status: "not_connected", detail: "Set ENABLE_DDG_XRAY=true (free) or APIFY_API_TOKEN in .env and restart the app." }
+      ? { id: "linkedin", name: "LinkedIn", status: "not_connected", detail: "Add a free search key (EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY or BRAVE_SEARCH_API_KEY) or APIFY_API_TOKEN, then redeploy." }
       : { id: "linkedin", name: "LinkedIn", status: "connected", detail: `Profiles found with X-Ray search (${[freeSearch ? "free search" : "", env.APIFY_API_TOKEN ? "Apify top-up" : ""].filter(Boolean).join(" + ")}); the extension adds full detail for the top profiles` };
 
     const naukriCount = await prisma.candidate.count({ where: { source: "naukri", matchScores: { some: { job: jobScope(recruiter) } } } }).catch(() => 0);

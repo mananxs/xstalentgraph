@@ -6,7 +6,8 @@ import JobSelector from "./components/JobSelector";
 import AnalyzedTab from "./components/AnalyzedTab";
 import LiveRankingTab from "./components/LiveRankingTab";
 import AgentStatusCard from "./components/AgentStatusCard";
-import LinkedInCard from "./components/LinkedInCard";
+import LinkedInMode from "./components/LinkedInMode";
+import ModeChooser, { type Mode } from "./components/ModeChooser";
 import ScoringToggle from "./components/ScoringToggle";
 import SearchSyncBar from "./components/SearchSyncBar";
 import { call, useActiveTab, useStorage } from "./lib";
@@ -16,7 +17,9 @@ type Tab = "ranking" | "analyzed" | "detail";
 export default function App() {
   const config = useStorage<Config>("local", K.config);
   const activeJob = useStorage<ActiveJob>("local", K.activeJob);
-  const { tabId, onResdex } = useActiveTab();
+  const { tabId, onResdex, url } = useActiveTab();
+  const mode = useStorage<Mode>("local", "panel.mode");
+  const setMode = (m: Mode | null) => void (m ? chrome.storage.local.set({ "panel.mode": m }) : chrome.storage.local.remove("panel.mode"));
   const [tab, setTab] = useState<Tab>("ranking");
   const [ready, setReady] = useState(false);
   const focus = useStorage<{ domId: string; ts: number }>("session", tabId === null ? null : K.focus(tabId));
@@ -24,13 +27,13 @@ export default function App() {
 
   // `useStorage` starts as undefined → wait one tick so we don't flash the AuthGate for connected users.
   useEffect(() => {
-    chrome.storage.local.get(K.config).then(() => setReady(true));
+    chrome.storage.local.get([K.config, "panel.mode"]).then(() => setTimeout(() => setReady(true), 0));
   }, []);
 
   // Make sure the content script is alive on tabs that were open before install/update.
   useEffect(() => {
-    if (tabId !== null && onResdex) void call({ type: "ENSURE_CONTENT", tabId }).catch(() => {});
-  }, [tabId, onResdex]);
+    if (tabId !== null && onResdex && mode === "naukri") void call({ type: "ENSURE_CONTENT", tabId }).catch(() => {});
+  }, [tabId, onResdex, mode]);
 
   // Pill clicked on the page → jump to the ranking tab. New profile detected → jump to the detail tab.
   useEffect(() => {
@@ -65,18 +68,19 @@ export default function App() {
           <span className="max-w-[160px] truncate" title={config.user ? `${config.user.name ?? ""} <${config.user.email}> · ${config.baseUrl}` : config.baseUrl}>
             {config.user?.name || config.user?.email || "Connected"}
           </span>
+          {mode && <button className="rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-700" onClick={() => setMode(null)} title="Switch between Naukri and LinkedIn">{mode === "naukri" ? "Naukri" : "LinkedIn"} · switch</button>}
           <button className="hover:text-rose-600" onClick={logout}>
             Log out
           </button>
         </div>
       </header>
 
+      {!mode ? <ModeChooser onPick={setMode} /> : mode === "linkedin" ? <LinkedInMode activeJob={activeJob} tabId={tabId} url={url} /> : <>
       {!onResdex && (
         <p className="rounded-md bg-amber-50 p-2 text-[12px] text-amber-800">Switch to a resdex.naukri.com tab to score candidates.</p>
       )}
 
       <AgentStatusCard />
-      <LinkedInCard />
       <ScoringToggle tabId={tabId} onResdex={onResdex} />
       <JobSelector activeJob={activeJob} tabId={tabId} onResdex={onResdex} />
       <SearchSyncBar activeJob={activeJob} tabId={tabId} onResdex={onResdex} />
@@ -102,6 +106,7 @@ export default function App() {
       ) : (
         <CandidateDetailTab tabId={tabId} />
       )}
+      </>}
     </div>
   );
 }

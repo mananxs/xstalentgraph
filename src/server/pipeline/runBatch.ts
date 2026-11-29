@@ -14,7 +14,7 @@ import { CutshortClient, CutshortError, type CutshortHit } from "@/server/sourci
 import { buildCutshortProfileText } from "@/server/sourcing/providers/cutshort/profile";
 import { buildCutshortSearch } from "@/server/sourcing/providers/cutshort/search";
 import { ApifySerpProvider } from "@/server/sourcing/providers/search/apifySerp";
-import { FreeXraySearchProvider } from "@/server/sourcing/providers/search/freeXraySearch";
+import { freeSearchConfigured, FreeXraySearchProvider } from "@/server/sourcing/providers/search/freeXraySearch";
 import type { SerpCandidate } from "@/server/sourcing/providers/search/types";
 import { createLogger } from "@/server/logger";
 import { prisma } from "@/server/db";
@@ -462,15 +462,25 @@ async function executeBatch(batch: ClaimedBatch, log: Logger): Promise<void> {
         })),
       );
     } else {
-      const freeOn = env.ENABLE_DDG_XRAY || env.ENABLE_BING_XRAY || Boolean(env.SEARXNG_BASE_URL);
-      if (useApify && !env.APIFY_API_TOKEN && !freeOn) throw new Error("LinkedIn is switched on but neither the free search (ENABLE_DDG_XRAY / SEARXNG_BASE_URL) nor APIFY_API_TOKEN is available.");
+      const freeOn = freeSearchConfigured(env);
+      if (useApify && !env.APIFY_API_TOKEN && !freeOn) throw new Error("LinkedIn is switched on but neither a free search (EXA_API_KEY, TAVILY_API_KEY, FIRECRAWL_API_KEY, BRAVE_SEARCH_API_KEY or SEARXNG_BASE_URL) nor APIFY_API_TOKEN is available.");
       if (useCutshort && !env.CUTSHORT_API_KEY) throw new Error("Cutshort is switched on but CUTSHORT_API_KEY is not set.");
       let firstError: unknown;
 
       // 1. FREE discovery first (DuckDuckGo / SearXNG, no credits). It never fails the run: a rate-limited engine is dropped and noted.
       if (useApify && freeOn) {
         try {
-          const free = new FreeXraySearchProvider({ bing: env.ENABLE_BING_XRAY, ddg: env.ENABLE_DDG_XRAY, searxngBaseUrl: env.SEARXNG_BASE_URL, maxQueries: env.FREE_XRAY_MAX_QUERIES });
+          const free = new FreeXraySearchProvider({
+            exaApiKey: env.EXA_API_KEY,
+            tavilyApiKey: env.TAVILY_API_KEY,
+            firecrawlApiKey: env.FIRECRAWL_API_KEY,
+            braveApiKey: env.BRAVE_SEARCH_API_KEY,
+            apiMaxQueries: env.FREE_API_MAX_QUERIES,
+            bing: env.ENABLE_BING_XRAY,
+            ddg: env.ENABLE_DDG_XRAY,
+            searxngBaseUrl: env.SEARXNG_BASE_URL,
+            maxQueries: env.FREE_XRAY_MAX_QUERIES,
+          });
           const discovery = await free.discover(job, batch.maxProfiles, ingestSerpPage, searchGate);
           sourceNotes.push(...free.notes);
           log.info({ found: discovery.candidates.length, queries: discovery.queriesTried.length }, "free x-ray discovery done");

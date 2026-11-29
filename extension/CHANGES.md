@@ -1,3 +1,20 @@
+# XS-Hunt extension 2.5
+
+* Captures go to the server **5 profiles per request** (was 25) with a progress bar in the LinkedIn panel, so every request (save + AI re-score) finishes inside the host's 60 s limit.
+* **People also viewed / More profiles for you** on a profile you captured are sent as basic cards (read only, never opened or clicked).
+* Sturdier readers: profile name falls back to the page title when the heading is missing; location has extra fallbacks; search-engine pages are read inside their result container and the Google, DuckDuckGo (`uddg`) and Bing (`/ck/a`) redirect links are decoded.
+* X-ray searches in the panel use the shared location list (`src/shared/locations.ts`), so any casing or alias of a city resolves the same.
+
+# XS-Hunt extension 2.4
+
+* **Free X-ray capture (new).** LinkedIn mode lists ready-made searches for the job (skill pairs, single skills, title, limited to the job's country and cities). Open one on Google or Bing, press "Send the LinkedIn profiles on this search page", and the profiles on the page become candidate cards. `src/content/serp.js` only reads the page you have open.
+* Search pages with more than 25 people are sent in chunks of 25 (up to 200).
+
+# XS-Hunt extension 2.3
+
+* **Choose your site first.** After connecting, the panel asks "Naukri or LinkedIn?" and shows only that site's tools. A "switch" button at the top changes it.
+* **LinkedIn mode:** pick the job, open a LinkedIn people search built from its skills and location, send the people on the page to the job, and capture full profiles, all from panel buttons.
+
 # XS-Hunt extension 2.2
 
 * **LinkedIn capture (new).** `src/content/linkedin.ts` (built to `linkedin.js`) reads the LinkedIn page YOU have open and sends it to XS-Hunt

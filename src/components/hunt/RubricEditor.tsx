@@ -1,5 +1,6 @@
 "use client";
 
+import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { History, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
@@ -107,7 +108,7 @@ export function RubricEditor({ jobId, canEdit, onSaved }: { jobId: string; canEd
                     </>)}
                     {d.key === "availability" && <Num label="Maximum notice period (days)" value={numVal(cfg("availability").maxNoticeDays)} onChange={(s) => setCfg("availability", { maxNoticeDays: num(s) })} />}
                     {d.key === "location" && (<>
-                      <ChipInput label="Locations" values={list(d.config.locations)} onChange={(v) => setCfg("location", { locations: v })} placeholder="Add city" />
+                      <LocationAutocomplete label="Locations" values={list(d.config.locations)} onChange={(v) => setCfg("location", { locations: v })} placeholder="Add city" />
                       <label className="flex items-center gap-2 self-end text-sm text-zinc-700"><input type="checkbox" className="accent-[#4f46e5]" disabled={!canEdit} checked={Boolean(d.config.remote)} onChange={(e) => setCfg("location", { remote: e.target.checked })} /> Remote work is allowed</label>
                     </>)}
                     {d.key === "education" && <ChipInput label="Accepted education" values={list(d.config.required)} onChange={(v) => setCfg("education", { required: v })} placeholder="e.g. B.Tech" />}

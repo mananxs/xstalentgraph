@@ -1,5 +1,6 @@
 "use client";
 
+import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { ClipboardPaste, FileUp, Loader2, Search, Settings2, Sparkles, UploadCloud, Wifi } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSourceName } from "@/hooks/useSourceName";
@@ -253,7 +254,7 @@ export function SourcingDialog({ open, onClose, purpose, jobId, onSearchCurrent,
                     suggestions={LANGUAGE_SUGGESTIONS}
                     placeholder="e.g. Python"
                   />
-                  <ChipInput
+                  <LocationAutocomplete
                     label="Locations"
                     values={edit.locations}
                     onChange={(locations) => setEdit({ ...edit, locations })}

@@ -148,3 +148,18 @@ kept a heartbeat. They are gone; the zip root is the built extension.)
 * Opening a profile or CV can spend Naukri credits: it only happens for candidates you select, after a confirmation.
 * Pagination automation reads result pages at a human pace; check that it is acceptable under your Naukri terms before using it at volume.
 * AI scoring needs an AI key (the HR's own or the platform's) and spends quota per candidate; without one, cards get the labelled rule-based Quick score. Rescoring after a rubric change re-judges up to 200 candidates per press.
+
+## Free LinkedIn search that works on Vercel
+
+Server-side scraping of Bing / DuckDuckGo is blocked from cloud servers, so `ENABLE_DDG_XRAY` and `ENABLE_BING_XRAY` now default to **false**. The Vercel-safe free route is a JSON search API with a free tier. Set any of these (each is used only if its key is set; queries are shared between them round-robin, and an engine whose key or quota is refused is dropped for the run):
+
+| Variable | Service |
+| --- | --- |
+| `EXA_API_KEY` | Exa (`POST api.exa.ai/search`, linkedin.com only) |
+| `TAVILY_API_KEY` | Tavily (`POST api.tavily.com/search`, linkedin.com only) |
+| `FIRECRAWL_API_KEY` | Firecrawl (`POST api.firecrawl.dev/v1/search`) |
+| `BRAVE_SEARCH_API_KEY` | Brave (`GET api.search.brave.com/res/v1/web/search`, ~1 request/second on the free plan) |
+
+Requests run 4 at a time with an 8 s timeout, at most `FREE_API_MAX_QUERIES` (default 30) per run, and the whole free search stops after 25 s so the Apify top-up and scoring keep their share of the function's time. The run's notes list queries / profiles / failures per engine.
+
+Locations are normalised by `src/shared/locations.ts` (case-insensitive, aliases such as "bangalore", "nyc", "KSA"). The job form has a type-ahead `LocationAutocomplete`. The X-ray queries and the Apify `countryCode` come from the same normaliser: an Indian job keeps `in`, a Saudi job gets `sa`, Remote or an unknown place sends no country (worldwide). Apify's actor, query count, pages and result limits are unchanged. After editing `src/shared/locations.ts` run `npm run sync:locations` to refresh the extension's copy.
