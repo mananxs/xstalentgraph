@@ -53,13 +53,33 @@ export interface CandidateRow {
   updatedAt: string;
 }
 
+/** "skipped" = NOT APPLICABLE: the job sets nothing to compare, so the factor is left out and the others are scaled up. */
 export type DimensionStatus = "confirmed" | "mismatch" | "missing" | "skipped";
+/** How strongly the profile backs one requirement. Credit: DIRECT 1, TRANSFERABLE 0.75, IMPLICIT 0.45, MISSING 0. */
+export type EvidenceLevel = "DIRECT" | "TRANSFERABLE" | "IMPLICIT" | "MISSING";
+export interface EvidenceItem { item: string; kind: "skill" | "nice" | "tool" | "title" | "responsibility"; level: EvidenceLevel; candidate_evidence: string }
 export interface DimensionResult {
   score: number | null;
   weight: number;
   status: DimensionStatus;
   evidence: string[];
   note: string;
+  /** Missing on evaluations stored before the 4-level grading existed. */
+  items?: EvidenceItem[];
+  /** Share of the final 100 after not-applicable factors were left out. Missing on older evaluations. */
+  effectiveWeight?: number | null;
+}
+/** Stored under the reserved "_meta" key of an evaluation's dimensions. Every field is optional: older records only have some of them. */
+export interface EvaluationMeta {
+  band?: string;
+  mustHaveCoverage?: number;
+  /** One-line verdict of older AI evaluations; the recruiter summary of newer ones. */
+  summary?: string;
+  aiError?: string;
+  recruiterSummary?: string;
+  rubricScore?: number;
+  holisticScore?: number | null;
+  blend?: { rubric: number; holistic: number } | null;
 }
 export interface Evaluation {
   id: string;
@@ -67,7 +87,7 @@ export interface Evaluation {
   tier: Tier;
   rubricVersion: number;
   evidenceCoverage: number;
-  dimensions: Record<string, DimensionResult | { band: string }>;
+  dimensions: Record<string, DimensionResult | EvaluationMeta>;
   strengths: string[];
   concerns: string[];
   missingInfo: string[];

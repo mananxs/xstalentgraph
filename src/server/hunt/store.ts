@@ -88,7 +88,7 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version,
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 } } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },

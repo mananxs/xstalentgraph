@@ -1,4 +1,5 @@
 import { scoreCandidate, textHasSkill, type ScoringJob } from "@/server/ai/heuristic";
+import { equivalentsOf, findEquivalent, TITLE_GROUPS } from "./equivalents";
 import { DIMENSION_LABEL, type CustomCriterion, type DimensionKey, type RubricData, type RubricDimension } from "./rubric";
 import type { Tier } from "./stages";
 
@@ -31,6 +32,29 @@ export interface CandidateFacts {
   text: string;
 }
 
+/**
+ * How strongly the profile backs one requirement (a skill, tool, title or responsibility). This replaces pass / fail:
+ *   DIRECT       explicit, proven experience with exactly this                         credit 1.00
+ *   TRANSFERABLE no exact keyword, but a direct industry equivalent (Snowflake <-> BigQuery, Lead Data Engineer <-> Staff Data Architect)  0.75
+ *   IMPLICIT     not listed, but clearly implied by the projects / outcomes described   0.45
+ *   MISSING      a true gap with no transferable equivalent                             0.00
+ */
+export type EvidenceLevel = "DIRECT" | "TRANSFERABLE" | "IMPLICIT" | "MISSING";
+export const EVIDENCE_CREDIT: Readonly<Record<EvidenceLevel, number>> = Object.freeze({ DIRECT: 1, TRANSFERABLE: 0.75, IMPLICIT: 0.45, MISSING: 0 });
+export type EvidenceKind = "skill" | "nice" | "tool" | "title" | "responsibility";
+export interface EvidenceItem {
+  /** The requirement exactly as the job states it. */
+  item: string;
+  kind: EvidenceKind;
+  level: EvidenceLevel;
+  /** What in the profile backs it (for TRANSFERABLE: the equivalent that was found and why it counts). Empty for MISSING. */
+  candidate_evidence: string;
+}
+
+/**
+ * "skipped" means NOT APPLICABLE: the job gives this factor nothing to compare (a blank requirement), so it is left out of the score and its
+ * weight is shared proportionally by the other factors. It is never scored 0.
+ */
 export type DimensionStatus = "confirmed" | "mismatch" | "missing" | "skipped";
 export interface DimensionResult {
   score: number | null;
@@ -38,9 +62,22 @@ export interface DimensionResult {
   status: DimensionStatus;
   evidence: string[];
   note: string;
+  /** Per-requirement grading (skills, tools, titles, responsibilities). Absent on evaluations stored before this existed. */
+  items?: EvidenceItem[];
+  /** Share of the final 100 this factor carries after blank (not applicable) factors were left out. null for not applicable factors and flags. */
+  effectiveWeight?: number | null;
+  /** The parts of the experience factor (years, title, domain), kept so a later judgement can recombine them. */
+  parts?: { years: number | null; title: number | null; domain: number | null };
 }
 export interface EvaluationResult {
+  /** The final 0-100 score: 75 % rubric + 25 % holistic recruiter score when the AI gave one, else the rubric score alone. */
   total: number;
+  /** The weighted rubric score alone (0-100). */
+  rubricScore: number;
+  /** A senior hiring manager's top-down 0-100 view of the candidate (AI only; null for the rule engine and older records). */
+  holisticScore: number | null;
+  /** Two or three sentences on why the candidate is (or is not) a fit. Empty for the rule engine and older records. */
+  recruiterSummary: string;
   band: "strong" | "potential" | "weak";
   tier: Tier;
   evidenceCoverage: number;
@@ -55,6 +92,8 @@ export interface EvaluationResult {
 
 /** What the soft-skills factor scores when the profile gives no sign either way. */
 export const NEUTRAL_SOFT = 50;
+/** Share of the final score that comes from the rubric; the rest is the holistic recruiter score. */
+export const RUBRIC_SHARE = 0.75;
 export const STRONG_AT = 75;
 export const POTENTIAL_AT = 55;
 /** Below this share of the rubric backed by evidence the tier is "needs more info"; below PROVISIONAL_BELOW it is "provisional". */
@@ -106,13 +145,81 @@ export const SOFT_CUES: Record<string, RegExp> = {
 
 const DUTY_STOP = new Set(["will", "should", "must", "with", "and", "the", "for", "from", "that", "this", "your", "our", "their", "into", "using", "across", "within", "also", "such", "based", "other", "work", "working", "team", "teams", "role", "ensure", "support", "responsible", "including"]);
 
-/** Is this responsibility reflected in the text? Its meaningful words (matched by their first five letters, so "migrating" fits "migration") must mostly be there. */
-function dutyShown(hay: string, duty: string): boolean {
+/** Share (0-1) of a responsibility's meaningful words that the text shows (matched by their first five letters, so "migrating" fits "migration"). */
+function dutyRatio(hay: string, duty: string): number {
   const words = [...new Set(duty.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length >= 4 && !DUTY_STOP.has(w)))];
-  if (words.length === 0) return false;
+  if (words.length === 0) return 0;
   const h = hay.toLowerCase();
-  const hit = words.filter((w) => h.includes(w.slice(0, Math.min(5, w.length)))).length;
-  return hit / words.length >= (words.length <= 2 ? 1 : 0.6);
+  return words.filter((w) => h.includes(w.slice(0, Math.min(5, w.length)))).length / words.length;
+}
+/** A responsibility counts as DIRECT when most of its words are shown, IMPLICIT when part of it is. */
+const DUTY_DIRECT = 0.6;
+const DUTY_PARTLY = 0.3;
+
+const SENIORITY = /\b(senior|junior|lead|principal|staff|sr|jr|associate|chief|head of|vp|director of)\b/gi;
+
+/** Mean credit (0-1) of graded items, or null when there are none. */
+export const creditOf = (items: readonly EvidenceItem[]): number | null => (items.length ? items.reduce((sum, i) => sum + EVIDENCE_CREDIT[i.level], 0) / items.length : null);
+
+/**
+ * The score of a skills / tools / responsibilities factor from its graded items.
+ * Skills: the core must-haves carry the score; nice-to-have skills are BONUS only (up to +10, never a penalty), and only count by themselves
+ * when the job lists no must-haves.
+ */
+export function scoreFromItems(factor: "skills" | "tools" | "responsibilities", items: readonly EvidenceItem[]): number | null {
+  if (items.length === 0) return null;
+  if (factor === "skills") {
+    const must = items.filter((i) => i.kind === "skill");
+    const nice = items.filter((i) => i.kind === "nice");
+    if (must.length > 0) return clamp(100 * creditOf(must)! + (nice.length > 0 ? 10 * creditOf(nice)! : 0));
+    return clamp(100 * (creditOf(nice) ?? 0));
+  }
+  return clamp(100 * creditOf(items)!);
+}
+
+const LEVEL_WORD: Record<EvidenceLevel, string> = { DIRECT: "Direct", TRANSFERABLE: "Transferable", IMPLICIT: "Implied", MISSING: "No sign of" };
+/** "Direct: Go, AWS. Transferable: Snowflake (shows BigQuery). Implied: Kafka. No sign of: dbt." */
+export function describeItems(items: readonly EvidenceItem[]): string {
+  const parts: string[] = [];
+  for (const level of ["DIRECT", "TRANSFERABLE", "IMPLICIT", "MISSING"] as const) {
+    const of = items.filter((i) => i.level === level);
+    if (of.length === 0) continue;
+    parts.push(`${LEVEL_WORD[level]}: ${of.slice(0, 6).map((i) => (level === "TRANSFERABLE" && i.candidate_evidence ? `${i.item} (${i.candidate_evidence.replace(/^shows\s+/i, "shows ").slice(0, 70)})` : i.item)).join(", ")}`);
+  }
+  return `${parts.join(". ")}.`;
+}
+
+/** Rule-engine grading of one skill or tool: exact (or alias) = DIRECT, a direct industry equivalent = TRANSFERABLE, else MISSING. */
+export function gradeTerm(hay: string, term: string, kind: EvidenceKind): EvidenceItem {
+  if (textHasSkill(hay, term)) return { item: term, kind, level: "DIRECT", candidate_evidence: `Shows ${term}` };
+  const eq = findEquivalent(hay, term);
+  if (eq) return { item: term, kind, level: "TRANSFERABLE", candidate_evidence: `Shows ${eq}, a direct equivalent` };
+  return { item: term, kind, level: "MISSING", candidate_evidence: "" };
+}
+
+/** Rule-engine grading of one target title against the candidate's current role text. null = the role is not stated. */
+export function gradeTitle(roleText: string, title: string): EvidenceItem | null {
+  const rel = titleRelevance(roleText, [title]);
+  if (rel === null) return null;
+  const core = title.replace(/\(.*?\)/g, " ").replace(SENIORITY, " ").replace(/\s+/g, " ").trim();
+  const roleLow = roleText.toLowerCase();
+  // DIRECT needs every word of the title (seniority aside) in the role: "Senior Data Engineer" fits "Lead Data Engineer", "Staff Data Architect" does not.
+  const words = core.toLowerCase().split(/[^a-z0-9+#.]+/).filter((w) => w.length >= 2);
+  if (words.length > 0 && words.every((w) => roleLow.includes(w))) return { item: title, kind: "title", level: "DIRECT", candidate_evidence: `Current role: ${roleText.slice(0, 80)}` };
+  const eq = core ? findEquivalent(roleText, core, TITLE_GROUPS) : null;
+  if (eq) return { item: title, kind: "title", level: "TRANSFERABLE", candidate_evidence: `Current role (${roleText.slice(0, 60)}) is a direct equivalent: ${eq}` };
+  if (rel >= 40) return { item: title, kind: "title", level: "IMPLICIT", candidate_evidence: `Current role (${roleText.slice(0, 60)}) is partly related` };
+  return { item: title, kind: "title", level: "MISSING", candidate_evidence: "" };
+}
+
+/** The matched / missing skill lists and the must-have coverage (the mean credit of the must-haves, so an equivalent counts) from graded skills. */
+export function skillsInfo(items: readonly EvidenceItem[], mustCount: number, hasText: boolean): { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number } {
+  const must = items.filter((i) => i.kind === "skill");
+  return {
+    matchedSkills: items.filter((i) => i.level !== "MISSING").map((i) => i.item).slice(0, 12),
+    missingSkills: must.filter((i) => i.level === "MISSING").map((i) => i.item).slice(0, 12),
+    mustHaveCoverage: mustCount === 0 ? 1 : hasText ? Math.round((creditOf(must) ?? 0) * 100) / 100 : 0,
+  };
 }
 
 export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: CandidateFacts): EvaluationResult {
@@ -138,18 +245,19 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
 
   const dims: Record<string, DimensionResult> = {};
 
-  // 1. Technical skills match
+  // 1. Technical skills / core competencies: every must-have and nice-to-have is graded DIRECT / TRANSFERABLE / IMPLICIT / MISSING.
   const sk = get("skills");
-  if (must.length + nice.length === 0) dims.skills = dimension(sk, null, "skipped", "The rubric lists no skills to compare.");
+  let skillItems: EvidenceItem[] = [];
+  if (must.length + nice.length === 0) dims.skills = dimension(sk, null, "skipped", "The job lists no skills to compare (not applicable).");
   else if (!hasText) dims.skills = dimension(sk, null, "missing", "The profile shows no skills yet.");
   else {
-    const score = clamp(heur.breakdown.skills);
-    dims.skills = dimension(sk, score, score >= 50 ? "confirmed" : "mismatch",
-      heur.matchedSkills.length ? `Evidence of ${heur.matchedSkills.slice(0, 6).join(", ")}${heur.missingSkills.length ? `; no evidence of ${heur.missingSkills.slice(0, 4).join(", ")}` : ""}.` : `No evidence of ${heur.missingSkills.slice(0, 4).join(", ") || "the required skills"}.`,
-      heur.matchedSkills.slice(0, 8));
+    skillItems = [...must.map((t) => gradeTerm(hay, t, "skill")), ...nice.map((t) => gradeTerm(hay, t, "nice"))];
+    const score = scoreFromItems("skills", skillItems)!;
+    dims.skills = { ...dimension(sk, score, score >= 50 ? "confirmed" : "mismatch", describeItems(skillItems), skillItems.filter((i) => i.level !== "MISSING").map((i) => i.candidate_evidence).slice(0, 8)), items: skillItems };
   }
 
-  // 2. Relevant experience & domain expertise: years against the requirement, how relevant the past roles are, and the industry / domain.
+  // 2. Relevant experience & domain expertise: years against the requirement, how well the current role fits the target title(s) (an equivalent
+  // title counts), and the industry / domain. A blank requirement (no minimum years, no titles) is simply not part of it.
   const ex = get("experience");
   const minY = ex.config.minYears ?? null;
   const titles = (ex.config.targetTitles ?? []).filter(Boolean);
@@ -160,37 +268,44 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     return ratio >= 1 ? over : clamp(100 * Math.pow(ratio, 1.5));
   })();
   const roleText = [headline, facts.role].filter(Boolean).join(" ");
-  const roleScore = titleRelevance(roleText, titles);
+  const titleItems = titles.map((t) => gradeTitle(roleText, t)).filter((i): i is EvidenceItem => i !== null);
+  // The candidate needs to fit ONE of the target titles, so the best one counts.
+  const roleScore = titleItems.length > 0 ? clamp(100 * Math.max(...titleItems.map((i) => EVIDENCE_CREDIT[i.level]))) : null;
   // With no industry listed the rule engine reads the job's own domain; its answer is exactly 50 when the job names none, which means "no information", not "average".
   const domainScore: number | null = !hasText && !headline ? null : inds.length > 0 ? clamp((100 * inds.filter((i) => hasWord(hay, i)).length) / inds.length) : heur.breakdown.industry === 50 ? null : clamp(heur.breakdown.industry);
-  if (minY === null && titles.length === 0 && inds.length === 0) dims.experience = dimension(ex, null, "skipped", "The job sets no experience requirement.");
+  if (minY === null && titles.length === 0 && inds.length === 0) dims.experience = dimension(ex, null, "skipped", "The job sets no experience requirement (not applicable).");
   else if (yearsScore === null && roleScore === null && domainScore === null) dims.experience = dimension(ex, null, "missing", "Years of experience, current role and domain are not stated.");
   else {
-    // Years 40 %, role relevance 30 %, domain 30 %: only the parts the profile can speak to are averaged.
+    // Years 40 %, role relevance 30 %, domain 30 %: only the parts that apply and that the profile can speak to are averaged.
     const parts: Array<[number, number]> = [];
     if (yearsScore !== null) parts.push([0.4, yearsScore]);
     if (roleScore !== null) parts.push([0.3, roleScore]);
     if (domainScore !== null) parts.push([0.3, domainScore]);
     const wsum = parts.reduce((a, [w]) => a + w, 0);
     const score = clamp(parts.reduce((a, [w, v]) => a + w * v, 0) / wsum);
+    const best = titleItems.slice().sort((x, y) => EVIDENCE_CREDIT[y.level] - EVIDENCE_CREDIT[x.level])[0];
     const note = [
-      yearsScore !== null ? `${facts.expYears} years against ${minY}+ required` : "years not stated",
-      roleScore !== null ? `current role (${headline || facts.role || "n/a"}) is ${roleScore >= 70 ? "close to" : roleScore >= 40 ? "partly related to" : "not related to"} ${titles[0] ?? "the target role"}` : "role not stated",
+      yearsScore !== null ? `${facts.expYears} years against ${minY}+ required` : minY === null ? "no minimum years set" : "years not stated",
+      best ? (best.level === "DIRECT" ? `current role matches ${best.item}` : best.level === "TRANSFERABLE" ? `current role is a direct equivalent of ${best.item}` : best.level === "IMPLICIT" ? `current role is partly related to ${best.item}` : `current role (${headline || facts.role || "n/a"}) is not related to ${best.item}`) : "role not stated",
       domainScore !== null ? (inds.length ? (domainScore > 0 ? `shows ${inds.filter((i) => hasWord(hay, i)).join(", ")} experience` : `no sign of ${inds.join(", ")}`) : domainScore >= 40 ? "background fits the job's industry" : "little sign of the job's industry") : "domain not shown",
     ].join("; ");
-    dims.experience = dimension(ex, score, score >= 60 ? "confirmed" : "mismatch", `${note}.`, [facts.expYears !== null ? `${facts.expYears} years` : "", headline, ...inds.filter((i) => hasWord(hay, i))].filter(Boolean));
+    dims.experience = { ...dimension(ex, score, score >= 60 ? "confirmed" : "mismatch", `${note}.`, [facts.expYears !== null ? `${facts.expYears} years` : "", headline, ...inds.filter((i) => hasWord(hay, i))].filter(Boolean)), items: titleItems, parts: { years: yearsScore, title: roleScore, domain: domainScore } };
   }
 
   // 2b. Role & responsibility alignment: how much of what this role is responsible for the candidate has already done.
   const rs = get("responsibilities");
   const duties = (rs.config.responsibilities ?? []).filter(Boolean);
-  if (duties.length === 0) dims.responsibilities = dimension(rs, null, "skipped", "The job lists no responsibilities to compare.");
+  if (duties.length === 0) dims.responsibilities = dimension(rs, null, "skipped", "The job lists no responsibilities to compare (not applicable).");
   else if (!hasText) dims.responsibilities = dimension(rs, null, "missing", "The profile does not describe what the person did day to day (open the full profile or CV).");
   else {
-    const done = duties.filter((d) => dutyShown(hay, d));
-    const cover = done.length / duties.length;
-    const score = clamp(100 * (roleScore !== null ? 0.75 * cover + 0.25 * (roleScore / 100) : cover));
-    dims.responsibilities = dimension(rs, score, score >= 50 ? "confirmed" : "mismatch", `${done.length} of ${duties.length} of the role's responsibilities are reflected in the profile${roleScore !== null && roleScore >= 70 ? "; the current role is close to this one" : ""}.`, done.slice(0, 3).map((d) => d.slice(0, 110)));
+    const dutyItems: EvidenceItem[] = duties.map((d) => {
+      const r = dutyRatio(hay, d);
+      return { item: d, kind: "responsibility", level: r >= DUTY_DIRECT ? "DIRECT" : r >= DUTY_PARTLY ? "IMPLICIT" : "MISSING", candidate_evidence: r >= DUTY_PARTLY ? "Described in the profile" : "" };
+    });
+    const base = scoreFromItems("responsibilities", dutyItems)!;
+    const score = clamp(roleScore !== null ? 0.8 * base + 0.2 * roleScore : base);
+    const shown = dutyItems.filter((i) => i.level !== "MISSING").length;
+    dims.responsibilities = { ...dimension(rs, score, score >= 50 ? "confirmed" : "mismatch", `${shown} of ${duties.length} of the role's responsibilities are reflected in the profile${roleScore !== null && roleScore >= 70 ? "; the current role is close to this one" : ""}.`, dutyItems.filter((i) => i.level !== "MISSING").slice(0, 3).map((i) => i.item.slice(0, 110))), items: dutyItems };
   }
 
   // 3. Project relevance: projects and achievements described, and how many of them touch this job's skills.
@@ -229,15 +344,15 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     }
   }
 
-  // 5. Tools, technologies & platforms
+  // 5. Tools, technologies & platforms: each tool is graded; a direct equivalent platform is TRANSFERABLE.
   const tl = get("tools");
   const tools = tl.config.tools ?? [];
-  if (tools.length === 0) dims.tools = dimension(tl, null, "skipped", "The job lists no extra tools or platforms.");
+  if (tools.length === 0) dims.tools = dimension(tl, null, "skipped", "The job lists no extra tools or platforms (not applicable).");
   else if (!hasText) dims.tools = dimension(tl, null, "missing", "The profile shows no tools yet.");
   else {
-    const cov = coverage(tools) ?? 0;
-    const hit = tools.filter((t) => textHasSkill(hay, t));
-    dims.tools = dimension(tl, clamp(cov * 100), cov >= 0.5 ? "confirmed" : "mismatch", hit.length ? `Shows ${hit.slice(0, 6).join(", ")}${hit.length < tools.length ? `; not shown: ${tools.filter((t) => !hit.includes(t)).slice(0, 4).join(", ")}` : ""}.` : `None of ${tools.slice(0, 4).join(", ")} shown.`, hit.slice(0, 8));
+    const toolItems = tools.map((t) => gradeTerm(hay, t, "tool"));
+    const score = scoreFromItems("tools", toolItems)!;
+    dims.tools = { ...dimension(tl, score, score >= 50 ? "confirmed" : "mismatch", describeItems(toolItems), toolItems.filter((i) => i.level !== "MISSING").map((i) => i.candidate_evidence).slice(0, 8)), items: toolItems };
   }
 
   // 7. Communication, leadership & soft skills. A profile can only hint at these, so they are read from what the person DID (led a team,
@@ -300,7 +415,10 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     }
   });
 
-  return finish(dims, rubric, { matchedSkills: heur.matchedSkills, missingSkills: heur.missingSkills, mustHaveCoverage: heur.mustHaveCoverage, mustCount: must.length });
+  const mustItems = skillItems.filter((i) => i.kind === "skill");
+  const info = skillsInfo(skillItems, must.length, hasText);
+  void mustItems;
+  return finish(dims, rubric, { ...info, mustCount: must.length });
 }
 
 const hasWord = (haystack: string, term: string) => new RegExp(`(?<![a-z0-9])${term.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(haystack);
@@ -311,7 +429,13 @@ const hasWord = (haystack: string, term: string) => new RegExp(`(?<![a-z0-9])${t
  *   total = sum(weight x score) / sum(weight) over every SCORED factor the rubric applies; a factor with no evidence earns 0.
  * (Factors the rubric has nothing to compare, "skipped", are left out of both sides.)
  */
-export function finish(dims: Record<string, DimensionResult>, rubric: RubricData, info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number }): EvaluationResult {
+export function finish(
+  dims: Record<string, DimensionResult>,
+  rubric: RubricData,
+  info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number; holistic?: { score: number | null; summary: string } },
+): EvaluationResult {
+  // Not applicable ("skipped") factors and flags (weight 0) are left out of BOTH sides, so the weights of the remaining factors are scaled to fill
+  // 100 % (a blank requirement in the job never costs a candidate anything). A factor that applies but that the profile cannot prove earns 0.
   const active = Object.values(dims).filter((d) => d.weight > 0 && d.status !== "skipped");
   const known = active.filter((d) => d.score !== null);
   const knownWeight = known.reduce((s, d) => s + d.weight, 0);
@@ -320,10 +444,17 @@ export function finish(dims: Record<string, DimensionResult>, rubric: RubricData
   // evidence: it adds to the score but not to the evidence coverage, so it can neither sink nor lift a candidate by more than a couple of points.
   const soft = dims.softskills;
   const neutralWeight = soft && soft.score === null && soft.status === "missing" && soft.weight > 0 ? soft.weight : 0;
-  let total = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
-  // Quality gate: without half of the must-have skills a candidate cannot look strong.
+  const rubricRaw = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
+  const rubricScore = clamp(rubricRaw);
+
+  // Hybrid: 75 % rubric + 25 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
+  const holistic = info.holistic?.score ?? null;
+  let total = holistic === null ? rubricRaw : RUBRIC_SHARE * rubricRaw + (1 - RUBRIC_SHARE) * holistic;
+  // Quality gate: without half of the must-have skills (an equivalent counts) a candidate cannot look strong, whatever the holistic view says.
   if (info.mustCount > 0 && info.mustHaveCoverage < 0.5 && dims.skills?.status !== "missing") total = Math.min(total, info.mustHaveCoverage === 0 ? 45 : 70);
   total = clamp(total);
+
+  for (const d of Object.values(dims)) d.effectiveWeight = d.weight > 0 && d.status !== "skipped" && totalWeight > 0 ? Math.round((d.weight / totalWeight) * 1000) / 10 : null;
 
   const evidenceCoverage = totalWeight > 0 ? Math.round((knownWeight / totalWeight) * 100) / 100 : 0;
   const band = total >= STRONG_AT ? "strong" : total >= POTENTIAL_AT ? "potential" : "weak";
@@ -334,6 +465,9 @@ export function finish(dims: Record<string, DimensionResult>, rubric: RubricData
   const flag = (d: DimensionResult) => (d.weight === 0 ? " (flag only, not scored)" : "");
   return {
     total,
+    rubricScore,
+    holisticScore: holistic,
+    recruiterSummary: info.holistic?.summary ?? "",
     band,
     tier,
     evidenceCoverage,

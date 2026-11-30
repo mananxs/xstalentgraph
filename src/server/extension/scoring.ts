@@ -108,7 +108,7 @@ export async function auditProfile(job: JobDetails, rubric: ActiveRubric, rawTex
   const contacts = extractContacts(rawText);
   const judged = await judgeCandidate({ ...scoringJob(job), description: job.description }, rubric.data, factsFromParsed(parsed, rawText.slice(0, 20_000)), {});
   const evaluation = judged.result;
-  const match = { score: evaluation.total, matchedSkills: evaluation.matchedSkills, missingSkills: evaluation.missingSkills, breakdown: { impact: evaluation.dimensions.career?.score ?? 0 } };
+  const match = { score: evaluation.total, matchedSkills: evaluation.matchedSkills, missingSkills: evaluation.missingSkills, breakdown: { impact: evaluation.dimensions.projects?.score ?? evaluation.dimensions.career?.score ?? 0 } };
   const needed = job.experienceYears && job.experienceYears > 0 ? job.experienceYears : null;
   const years = parsed.expYears;
   const expectedMatch = /expected(?: ctc)?[:\s₹]*([\d.]+)\s*(?:lacs?|lakhs?|lpa)/i.exec(rawText);

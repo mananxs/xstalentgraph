@@ -168,7 +168,7 @@ html[data-theme="dark"] {
   --color-emerald-50: #0f261b; --color-emerald-100: #143222; --color-emerald-200: #1f5a3f; --color-emerald-600: #34d399; --color-emerald-700: #5ee9a0; --color-emerald-800: #86efac; --color-emerald-900: #a7f3d0;
   --color-rose-50: #2b1419; --color-rose-100: #3a1a22; --color-rose-200: #5c2430; --color-rose-600: #fb7185; --color-rose-700: #fb8da0; --color-rose-800: #fda4b4; --color-rose-900: #fecdd6;
   --color-indigo-50: #1b1b3a; --color-indigo-100: #24244d; --color-indigo-200: #3a3a7a; --color-indigo-700: #a5a3ff; --color-indigo-900: #c7c6ff;
-  --color-sky-700: #7dd3fc; --color-orange-600: #fb923c;
+  --color-sky-50: #0f2230; --color-sky-200: #1f4a66; --color-sky-700: #7dd3fc; --color-orange-600: #fb923c;
 }
 html[data-theme="dark"] .xs-land { --ink: #f5f5f8; --ink-2: #a9a9b6; --line: rgb(255 255 255 / 0.1); --land-bg: #0c0c10; }
 html[data-theme="dark"] .xs-land .glass { background: rgb(28 28 38 / 0.62); border-color: rgb(255 255 255 / 0.1); box-shadow: 0 10px 40px -12px rgb(0 0 0 / 0.6); }

@@ -1,13 +1,42 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { hunt, type DimensionResult, type MatchDetail } from "@/lib/hunt";
+import { hunt, type DimensionResult, type EvaluationMeta, type EvidenceItem, type EvidenceLevel, type MatchDetail } from "@/lib/hunt";
 import { toMessage } from "@/lib/api";
 import { Badge, Button, inputClass, Notice, ProgressBar, Skeleton } from "./ui";
 
-const LABEL: Record<string, string> = { skills: "Technical skills match", experience: "Relevant work experience", projects: "Project relevance", education: "Qualifications / education", tools: "Tools, technologies & frameworks", keywords: "Keywords & ATS", domain: "Domain / industry", compensation: "Compensation (flag)", availability: "Notice period (flag)", location: "Location (flag)", career: "Career background (old)" };
+const LABEL: Record<string, string> = {
+  skills: "Technical skills / core competencies", experience: "Relevant experience & domain", responsibilities: "Role & responsibility alignment", projects: "Project experience & practical exposure",
+  education: "Education & certifications", tools: "Tools, technologies & platforms", softskills: "Communication, leadership & soft skills",
+  compensation: "Compensation (flag)", availability: "Notice period (flag)", location: "Location (flag)",
+  keywords: "Keywords & ATS (old)", domain: "Domain / industry (old)", career: "Career background (old)",
+};
 const STATUS_TONE = { confirmed: "green", mismatch: "red", missing: "amber", skipped: "neutral" } as const;
-const STATUS_TEXT = { confirmed: "Confirmed", mismatch: "Mismatch", missing: "Missing information", skipped: "Not scored (rubric sets no requirement)" } as const;
+const STATUS_TEXT = { confirmed: "Confirmed", mismatch: "Weak fit", missing: "Missing information", skipped: "Not applicable" } as const;
+
+/** The four evidence levels. TRANSFERABLE is blue, never red: an equivalent skill is experience, not a failure. */
+const LEVEL: Record<EvidenceLevel, { tone: "green" | "sky" | "amber" | "neutral"; label: string; help: string }> = {
+  DIRECT: { tone: "green", label: "Direct", help: "Explicit, proven experience with exactly this (full credit)." },
+  TRANSFERABLE: { tone: "sky", label: "Transferable", help: "No exact keyword, but a direct industry equivalent (75% credit)." },
+  IMPLICIT: { tone: "amber", label: "Implied", help: "Not listed, but clearly implied by the projects or outcomes described (45% credit)." },
+  MISSING: { tone: "neutral", label: "Missing", help: "A true gap with no transferable equivalent (no credit)." },
+};
+
+/** One requirement with its evidence level. A transferable one shows the equivalent that was found underneath. */
+function ItemBadge({ it }: { it: EvidenceItem }) {
+  const l = LEVEL[it.level];
+  return (
+    <li className="min-w-0">
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+        <Badge tone={l.tone} title={`${l.label}: ${l.help}${it.candidate_evidence ? ` ${it.candidate_evidence}` : ""}`} className={it.level === "MISSING" ? "opacity-75" : ""}>
+          <span className="font-semibold">{l.label}</span>
+        </Badge>
+        <span className={`text-xs ${it.level === "MISSING" ? "text-zinc-500" : "text-zinc-800"}`}>{it.item}</span>
+      </span>
+      {it.level !== "MISSING" && it.level !== "DIRECT" && it.candidate_evidence && <p className="ml-1 mt-0.5 border-l-2 border-zinc-200 pl-2 text-[11px] text-zinc-500">{it.candidate_evidence}</p>}
+    </li>
+  );
+}
 
 export const isDimension = (v: unknown): v is DimensionResult => typeof v === "object" && v !== null && "status" in v && "weight" in v;
 
@@ -57,10 +86,25 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
   if (!detail) return <Skeleton className="h-32" />;
   const ev = detail.evaluation;
   if (!ev) return <Notice tone="amber">This candidate has not been evaluated under the job&apos;s rubric yet. Start AI analysis in Find Candidates, or re-evaluate from the Rubric tab.</Notice>;
-  const dims = Object.entries(ev.dimensions).filter((entry): entry is [string, DimensionResult] => isDimension(entry[1]));
+  const dims = Object.entries(ev.dimensions).filter((entry): entry is [string, DimensionResult] => entry[0] !== "_meta" && isDimension(entry[1]));
+  // Older evaluations have no recruiter summary (or only a one-line verdict) and no blend: every new field is optional.
+  const meta = (ev.dimensions._meta ?? {}) as EvaluationMeta;
+  const summary = meta.recruiterSummary ?? meta.summary ?? "";
+  const blended = meta.blend && typeof meta.holisticScore === "number" && typeof meta.rubricScore === "number";
 
   return (
     <div className="space-y-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+      {summary && (
+        <div className="rounded-lg border border-accent/30 bg-accent/5 p-3" role="note" aria-label="Recruiter summary">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-accent">Why this candidate</p>
+          <p className="mt-1 text-sm leading-relaxed text-zinc-900">{summary}</p>
+          {blended && (
+            <p className="mt-2 text-[11px] tabular-nums text-zinc-500" title="The final score is 75% the weighted rubric and 25% a senior hiring manager's overall view.">
+              Rubric {meta.rubricScore} · Hiring-manager view {meta.holisticScore} → final {ev.total}
+            </p>
+          )}
+        </div>
+      )}
       <p className="text-xs text-zinc-600">
         Rubric v{ev.rubricVersion} · {Math.round(ev.evidenceCoverage * 100)}% of the rubric is backed by real data · evaluated {new Date(ev.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
       </p>
@@ -70,13 +114,18 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium text-zinc-950">{LABEL[key] ?? (key.startsWith("custom_") ? `Custom criterion ${Number(key.slice(7)) + 1}` : key)}</span>
               <span className="flex items-center gap-2">
-                <span className="text-[11px] tabular-nums text-zinc-500">weight {d.weight}</span>
-                <Badge tone={STATUS_TONE[d.status]}>{STATUS_TEXT[d.status]}</Badge>
+                <span className="text-[11px] tabular-nums text-zinc-500" title="Share of the final score after factors the job leaves blank were left out">{d.status === "skipped" ? "weight shared by the others" : typeof d.effectiveWeight === "number" ? `${d.effectiveWeight}% of score` : `weight ${d.weight}`}</span>
+                {key === "softskills" && d.status === "missing" ? <Badge tone="neutral" title="A profile can rarely show soft skills: counted as neutral (half marks), not as zero.">Neutral (not shown)</Badge> : <Badge tone={STATUS_TONE[d.status]}>{STATUS_TEXT[d.status]}</Badge>}
                 {d.score !== null && <span className="text-sm font-semibold tabular-nums text-zinc-950">{d.score}</span>}
               </span>
             </div>
             {d.score !== null && <div className="mt-1.5"><ProgressBar value={d.score} max={100} tone={d.score >= 75 ? "green" : d.score >= 55 ? "indigo" : "amber"} label={`${key} score`} /></div>}
             <p className="mt-1.5 text-xs text-zinc-700">{d.note}</p>
+            {d.items && d.items.length > 0 && (
+              <ul className="mt-2 space-y-1.5" aria-label={`${LABEL[key] ?? key} requirements`}>
+                {d.items.map((it) => <ItemBadge key={`${it.kind}:${it.item}`} it={it} />)}
+              </ul>
+            )}
             {d.evidence.length > 0 && <p className="mt-1 text-[11px] text-zinc-500">Evidence: {d.evidence.join(" · ")}</p>}
           </li>
         ))}

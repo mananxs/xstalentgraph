@@ -29,13 +29,14 @@ export function Button({ variant = "secondary", size = "md", loading, className 
   );
 }
 
-type Tone = "neutral" | "green" | "amber" | "red" | "indigo";
+type Tone = "neutral" | "green" | "amber" | "red" | "indigo" | "sky";
 const TONE: Record<Tone, string> = {
   neutral: "bg-zinc-100 text-zinc-700 border-zinc-200",
   green: "bg-emerald-50 text-emerald-700 border-emerald-200",
   amber: "bg-amber-50 text-amber-800 border-amber-200",
   red: "bg-rose-50 text-rose-700 border-rose-200",
   indigo: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  sky: "bg-sky-50 text-sky-700 border-sky-200",
 };
 export function Badge({ tone = "neutral", children, title, className = "" }: { tone?: Tone; children: ReactNode; title?: string; className?: string }) {
   return (

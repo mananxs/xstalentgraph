@@ -73,7 +73,7 @@ describe("AI judge", () => {
     assert.equal(calls, 1);
   });
   it("caps the score when the model finds under half of the must-have skills", async () => {
-    replies = [good({ matchedMustHave: ["Go"], missingMustHave: ["Kubernetes", "AWS"] })];
+    replies = [good({ evidence: { skills: [{ item: "Kubernetes", level: "MISSING", candidate_evidence: "" }, { item: "Go", level: "DIRECT", candidate_evidence: "with Go" }, { item: "AWS", level: "MISSING", candidate_evidence: "" }] } })];
     const j = await withAiScope(() => judgeCandidate(sj, rubric, { ...facts, text: facts.text + " unique-2" }));
     assert.ok(j.result.total <= 70);
   });

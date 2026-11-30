@@ -169,3 +169,24 @@ Server-side scraping of Bing / DuckDuckGo is blocked from cloud servers, so `ENA
 Requests run 4 at a time with an 8 s timeout, at most `FREE_API_MAX_QUERIES` (default 30) per run, and the whole free search stops after 25 s so the Apify top-up and scoring keep their share of the function's time. The run's notes list queries / profiles / failures per engine.
 
 Locations are normalised by `src/shared/locations.ts` (case-insensitive, aliases such as "bangalore", "nyc", "KSA"). The job form has a type-ahead `LocationAutocomplete`. The X-ray queries and the Apify `countryCode` come from the same normaliser: an Indian job keeps `in`, a Saudi job gets `sa`, Remote or an unknown place sends no country (worldwide). Apify's actor, query count, pages and result limits are unchanged. After editing `src/shared/locations.ts` run `npm run sync:locations` to refresh the extension's copy.
+
+
+## Semantic evidence scoring (no false zeros)
+
+Skills, tools, target titles and responsibilities are not pass / fail. Each requirement is graded on a 4-level evidence scale: **DIRECT** (explicit,
+proven; credit 1.0), **TRANSFERABLE** (no exact keyword but a direct industry equivalent such as Snowflake <-> BigQuery / Redshift, Azure <-> AWS, Lead Data
+Engineer <-> Staff Data Architect; 0.75; the equivalent found is shown), **IMPLICIT** (not listed but clearly implied by the projects or outcomes; 0.45)
+and **MISSING** (a true gap; 0). The AI judge grades them itself; the offline rule engine uses a curated list of direct equivalents
+(`src/server/hunt/equivalents.ts`) and can grade DIRECT / TRANSFERABLE / MISSING (and IMPLICIT for responsibilities). Claims the text cannot back are
+downgraded (a DIRECT without the skill or a quote in the text becomes IMPLICIT; a TRANSFERABLE with no explanation becomes IMPLICIT).
+
+* **Core must-haves vs nice-to-have:** the must-haves carry the skills score; nice-to-have skills are a bonus (up to +10) and can never lower it.
+* **Not applicable:** a blank requirement in the job (no minimum years, no titles, no certifications, no tools, no responsibilities) makes that factor
+  NOT APPLICABLE. It is left out and its weight is shared proportionally by the remaining factors, so the total is always 100 % and a blank field never
+  costs a candidate anything. Each factor's `effectiveWeight` shows its real share.
+* **Hybrid score:** the AI also gives a `holistic_recruiter_score` (a senior hiring manager's top-down view) and a 2-3 sentence `recruiter_summary`.
+  Final score = 75 % rubric score + 25 % holistic score. The must-have gate still caps a candidate who truly lacks half of the core skills. The rule
+  engine has no holistic score, so its total is the rubric score alone.
+* **Stored data, no migration:** the new fields live in the evaluation's JSON (`dimensions[<factor>].items`, `effectiveWeight`, and under `_meta`:
+  `recruiterSummary`, `rubricScore`, `holisticScore`, `blend`). `match_scores.score` and `candidate_evaluations.total` still hold the final score, so
+  every existing screen and export keeps working. Older evaluations simply lack the new fields and are shown as before.
