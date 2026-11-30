@@ -38,6 +38,23 @@ function ItemBadge({ it }: { it: EvidenceItem }) {
   );
 }
 
+/** The CV scored against the job, next to the profile score (the profile breakdown below is the card / profile evaluation). */
+function ResumePanel({ ev, profileScore }: { ev: NonNullable<MatchDetail["resumeEvaluation"]>; profileScore: number }) {
+  const meta = (ev.dimensions._meta ?? {}) as EvaluationMeta;
+  const text = meta.recruiterSummary ?? meta.summary ?? "";
+  return (
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" role="note" aria-label="CV score">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">The CV against this job</p>
+        <p className="text-sm tabular-nums text-zinc-900">CV <b>{ev.total}</b> · Profile <b>{profileScore}</b></p>
+      </div>
+      {text && <p className="mt-1 text-sm leading-relaxed text-zinc-900">{text}</p>}
+      {ev.strengths.length > 0 && <p className="mt-1 text-xs text-zinc-700"><b>Strengths:</b> {ev.strengths.slice(0, 3).join(" · ")}</p>}
+      {ev.concerns.length > 0 && <p className="mt-0.5 text-xs text-zinc-700"><b>Concerns:</b> {ev.concerns.slice(0, 3).join(" · ")}</p>}
+    </div>
+  );
+}
+
 export const isDimension = (v: unknown): v is DimensionResult => typeof v === "object" && v !== null && "status" in v && "weight" in v;
 
 /** Per-criterion scores with the evidence behind each, what is missing vs what truly mismatches, and the recruiter override. */
@@ -105,6 +122,7 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
           )}
         </div>
       )}
+      {detail.resumeEvaluation && <ResumePanel ev={detail.resumeEvaluation} profileScore={ev.total} />}
       <p className="text-xs text-zinc-600">
         Rubric v{ev.rubricVersion} · {Math.round(ev.evidenceCoverage * 100)}% of the rubric is backed by real data · evaluated {new Date(ev.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
       </p>

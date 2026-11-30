@@ -190,3 +190,31 @@ downgraded (a DIRECT without the skill or a quote in the text becomes IMPLICIT; 
 * **Stored data, no migration:** the new fields live in the evaluation's JSON (`dimensions[<factor>].items`, `effectiveWeight`, and under `_meta`:
   `recruiterSummary`, `rubricScore`, `holisticScore`, `blend`). `match_scores.score` and `candidate_evaluations.total` still hold the final score, so
   every existing screen and export keeps working. Older evaluations simply lack the new fields and are shown as before.
+
+## Reliability, one candidate = one score, and credit-gated CV unlock
+
+**Stalls.** The heartbeat used to score candidates inline, and every extension call could wait forever. Now: every platform call has a time limit (heartbeat
+20 s), a tick stuck for 2 minutes is released, the heartbeat scores at most 3 candidates inline within 12 s, and the rest is drained by the extension in its
+own loop through `POST /api/extension/agent/analyze` (it never delays a heartbeat). An AI queue that had finished starts again by itself when new
+candidates arrive (a Paused / Stopped queue stays as the recruiter left it).
+
+**Same person, same score, whatever the search.** A card's identity is the person: normalised name + company + experience (`personKey`), never the card's
+text or link, which change with every query. A person seen again is not captured twice; the richest text ever seen is kept; and a candidate already scored
+by the AI under the current rubric is not judged again unless the new text is clearly richer (30 % and 120 characters more). `card_scores` for the live
+pill use the same key.
+
+**Credit-gated unlock + CV score.** The extension opens the full profile and downloads the CV only for candidates whose profile / card score is ABOVE
+`AUTO_OPEN_MIN_SCORE` (63), once per candidate per job (`profile_unlocks`, unique per job + candidate), and never more than `AUTO_OPEN_DAILY_CAP` per
+recruiter per India-time day (default 10; 0 switches it off). The platform decides (`POST /agent/unlock-queue` reserves, `POST /agent/unlock-result`
+reports; a reservation the browser never reported on expires after 15 minutes). The CV is scored against the JD (`match_scores.resumeScore`, a "resume"
+evaluation in the history) and shown next to the profile score: **CV 82 · Profile 71**. Candidates are ranked by the CV score once it exists
+(`rankScore`); the profile score, stage and any override are untouched. Pacing: one candidate at a time, 4-9 s apart, at most 5 per wake-up; a Naukri
+session problem pauses the worker for 30 minutes, a rate limit (429) for 6 hours.
+
+**Direct Naukri calls (with fallback).** From the Resdex tab, with the browser's own session (`credentials: "include"`): `.../jsprofile`, `.../jsprofile/htmlcv`,
+`.../jsprofile/download/resume` (and, experimentally, `simCvs/results` for "similar profiles"). Nothing is hardcoded: the company and recruiter ids are learned
+from the gateway calls the Resdex page itself makes, the candidate's `resId` / `uname` / `searchParamStr` / `sid` from the candidate's own link, and `AT`
+is the current time. If a direct call is not accepted, or the link has no candidate parameters, the page-driven route (open the profile, read it, fetch the
+CV link) takes over. The last direct calls and their HTTP status are listed in the side panel ("Direct Naukri calls (diagnostics)"). A small listener in the
+page world (`gw-hook.js`) notes the request headers Resdex uses for its own gateway calls so they can be replayed; they stay in the browser and never go to XS-Hunt.
+These endpoints were NOT verified against live Naukri: check the diagnostics after the first run.

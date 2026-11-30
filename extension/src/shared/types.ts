@@ -16,8 +16,12 @@ export interface Settings {
   autoSend: boolean;
   /** On a LinkedIn profile that is in the job's top list, capture it automatically once the page has loaded (still capped per day). */
   linkedinAuto: boolean;
+  /** Open the full profile and download the CV of top matches (score above the platform's threshold) by itself. May spend a Naukri view credit each; the platform caps it per day (AUTO_OPEN_DAILY_CAP) and once per candidate per job. */
+  autoOpen: boolean;
+  /** EXPERIMENTAL: ask Naukri for profiles similar to the job's best candidates and add them to the job (needs Resdex's own calls to work). */
+  similarExpand: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true, linkedinAuto: true };
+export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true, linkedinAuto: true, autoOpen: true, similarExpand: false };
 
 
 /** Everything the recruiter can set on the Resdex search page. Mirrors the server's SearchStateZ. */

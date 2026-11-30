@@ -1,3 +1,10 @@
+# XS-Hunt extension 2.6
+
+* **Reliable background work.** Every platform call has a time limit; a stuck tick is released; scoring is drained in its own loop, so a slow AI call never delays the heartbeat.
+* **Credit-gated unlock + CV.** Top matches (score above the platform's threshold, once per candidate per job, within the daily cap) get their full profile opened and their CV downloaded and scored. Direct Resdex gateway calls with the page-driven route as fallback; back-off on session problems (30 min) and rate limits (6 h); 4-9 s between candidates. Toggle in the side panel, with today's count.
+* **Similar profiles (experimental, off by default).**
+* New files: `gateway.js` (executes ONE same-origin gateway request when asked; only `/cloudgateway-resdex/` URLs), `gw-hook.js` (page-world listener that notes Resdex's own request headers; changes nothing).
+
 # XS-Hunt extension 2.5
 
 * Captures go to the server **5 profiles per request** (was 25) with a progress bar in the LinkedIn panel, so every request (save + AI re-score) finishes inside the host's 60 s limit.

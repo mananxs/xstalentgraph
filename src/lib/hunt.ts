@@ -34,6 +34,9 @@ export interface CandidateRow {
   links: Array<{ source: string; url: string }>;
   score: number | null;
   aiScore: number | null;
+  /** Score of the CV against the job (older rows and candidates without a scored CV: absent / null). `score` is the profile / card score. */
+  resumeScore?: number | null;
+  resumeTier?: string | null;
   tier: Tier | null;
   tierLabel: string | null;
   overridden: boolean;
@@ -96,9 +99,11 @@ export interface Evaluation {
 }
 export interface MatchDetail {
   links?: Array<{ source: string; url: string }>;
-  match: { id: string; stage: string; rejectionReason: string | null; shortlisted: boolean; aiScore: number | null; overrideScore: number | null; overrideTier: string | null; overrideReason: string | null; overrideAt: string | null; job: { id: string; title: string }; candidate: { id: string; name: string | null; headline: string | null; primarySource: string; sources: string[] } };
+  match: { id: string; stage: string; rejectionReason: string | null; shortlisted: boolean; aiScore: number | null; resumeScore?: number | null; resumeTier?: string | null; overrideScore: number | null; overrideTier: string | null; overrideReason: string | null; overrideAt: string | null; job: { id: string; title: string }; candidate: { id: string; name: string | null; headline: string | null; primarySource: string; sources: string[] } };
   evaluation: Evaluation | null;
-  history: Array<{ id: string; total: number; tier: Tier; rubricVersion: number; evidenceCoverage: number; engine: string; createdAt: string }>;
+  /** The CV scored against the job, next to the profile evaluation. Absent / null when no CV was scored (and on older servers). */
+  resumeEvaluation?: Evaluation | null;
+  history: Array<{ id: string; total: number; tier: Tier; rubricVersion: number; evidenceCoverage: number; engine: string; basis?: string; createdAt: string }>;
   notes: Array<{ id: string; body: string; createdAt: string }>;
   interviews: Array<{ id: string; scheduledAt: string; mode: string; interviewers: string | null; outcome: string | null; notes: string | null }>;
   reminders: Array<{ id: string; dueAt: string; text: string; doneAt: string | null }>;

@@ -298,6 +298,13 @@ model MatchScore {
   rejectionReason    String?     @db.Text
   /// strong | potential | weak | provisional | needs_info (from the latest evaluation). null = not evaluated.
   tier               String?
+  /// The score used for sorting: the CV score when the CV was scored, otherwise the profile score (`score`).
+  rankScore          Int?
+  /// Score of the candidate's CV against the JD (null = no CV scored yet). `score` stays the profile / card score.
+  resumeScore        Int?
+  resumeTier         String?
+  resumeScoredAt     DateTime?   @db.Timestamptz(3)
+  latestResumeEvaluationId String? @db.Uuid
   rubricVersion      Int?
   latestEvaluationId String?     @db.Uuid
   /// Recruiter override of the AI result. The AI evaluation is never overwritten; both are kept.
@@ -318,6 +325,7 @@ model MatchScore {
 
   @@unique([jobId, candidateId])
   @@index([jobId, score(sort: Desc)])
+  @@index([jobId, rankScore(sort: Desc)])
   @@index([jobId, shortlisted])
   @@index([jobId, stage])
   @@index([candidateId])
@@ -513,6 +521,8 @@ model CandidateEvaluation {
   concerns         String[] @default([])
   missingInfo      String[] @default([])
   engine           String   @default("xs-hunt-standard")
+  /// What was scored: "profile" (the card / profile text) or "resume" (the downloaded CV).
+  basis            String   @default("profile")
   createdAt        DateTime @default(now()) @db.Timestamptz(3)
 
   organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -805,4 +815,28 @@ model CandidateEnrichment {
 
   @@index([candidateId, fetchedAt])
   @@map("candidate_enrichments")
+}
+
+
+/// One credit-gated profile unlock (open the full profile + download the CV) per candidate per job. The unique key is what makes it
+/// "once per candidate per job"; the daily cap (AUTO_OPEN_DAILY_CAP) counts the rows of one recruiter that day.
+model ProfileUnlock {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @db.Uuid
+  recruiterId    String    @db.Uuid
+  jobId          String    @db.Uuid
+  candidateId    String    @db.Uuid
+  /// reserved (handed to the extension) | done | partial (profile read, CV not retrieved) | failed | unavailable
+  status         String    @default("reserved")
+  /// true once the profile was really opened (a Naukri view credit may have been used). Only these and fresh reservations count against the cap.
+  creditSpent    Boolean   @default(false)
+  /// The score that made the candidate eligible.
+  scoreAtReserve Int?
+  reason         String?   @db.Text
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  finishedAt     DateTime? @db.Timestamptz(3)
+
+  @@unique([jobId, candidateId])
+  @@index([recruiterId, createdAt])
+  @@map("profile_unlocks")
 }

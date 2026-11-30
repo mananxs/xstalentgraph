@@ -15,6 +15,8 @@ const NAUKRI_TEXT: Record<string, string> = {
 /** What the extension is doing for XS-Hunt right now. Only facts: the last heartbeat result, the Naukri state it saw, the run it is executing. */
 export default function AgentStatusCard() {
   const status = useStorage<AgentStatus>("local", "agent.status");
+  const unlock = useStorage<{ at: number; note?: string; usage?: { used: number; cap: number; remaining: number; minScore: number } }>("local", "agent.unlock");
+  const diag = useStorage<Array<{ kind: string; status: number; at: number; note: string }>>("local", "agent.gwDiag");
   const job = useStorage<ActiveJob>("local", K.activeJob);
   const [settings, setSettings] = useSettings();
   const [now, setNow] = useState(Date.now());
@@ -48,8 +50,32 @@ export default function AgentStatusCard() {
           Sourcing <b>{run.state}</b>: {run.pagesDone} page{run.pagesDone === 1 ? "" : "s"} read, {run.captured} candidates sent (limit {run.limits.maxPages} pages / {run.limits.maxCandidates} candidates).
         </p>
       )}
-      {status?.note && <p className="opacity-80">Last command: {status.note}</p>}
-      <p className="opacity-80">Start, pause and stop sourcing from the job page in XS-Hunt. Profiles and CVs are opened only after you approve them there.</p>
+      <label className="flex items-start gap-1.5">
+        <input type="checkbox" className="mt-0.5" checked={settings.autoOpen} onChange={(e) => setSettings({ autoOpen: e.target.checked })} />
+        <span>
+          Open the profile and download the CV of top matches <span className="opacity-70">(score above {unlock?.usage?.minScore ?? 63}%, once per candidate per job; each may use a Naukri view credit)</span>
+        </span>
+      </label>
+      {settings.autoOpen && (
+        <p className="opacity-90">
+          {unlock?.usage ? <>Opened today: <b>{unlock.usage.used}/{unlock.usage.cap}</b>. </> : null}
+          {unlock?.note ?? "Waiting for a signed-in Resdex session and a job."}
+        </p>
+      )}
+      <label className="flex items-start gap-1.5">
+        <input type="checkbox" className="mt-0.5" checked={settings.similarExpand} onChange={(e) => setSettings({ similarExpand: e.target.checked })} />
+        <span>Also add profiles similar to the best candidates <span className="opacity-70">(experimental; uses Naukri&apos;s own similar-profiles call, at most every 30 minutes)</span></span>
+      </label>
+      {status?.note && <p className="opacity-80">Last action: {status.note}</p>}
+      {diag && diag.length > 0 && (
+        <details className="opacity-80">
+          <summary className="cursor-pointer">Direct Naukri calls (diagnostics)</summary>
+          <ul className="mt-1 space-y-0.5 font-mono text-[10px]">
+            {diag.slice(0, 6).map((d, i) => <li key={i}>{new Date(d.at).toLocaleTimeString()} {d.kind} → {d.status || "no answer"} {d.note}</li>)}
+          </ul>
+        </details>
+      )}
+      <p className="opacity-80">Start, pause and stop sourcing from the job page in XS-Hunt. Opening profiles is capped per day by the platform (AUTO_OPEN_DAILY_CAP).</p>
     </section>
   );
 }

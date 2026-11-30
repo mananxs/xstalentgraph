@@ -23,18 +23,19 @@ export async function GET(_r: Request, context: Ctx): Promise<Response> {
   return handleRoute(async () => {
     const recruiter = await requireRecruiter();
     const match = await loadMatch(uuidSchema.parse((await context.params).matchId), recruiter);
-    const [evaluation, history, notes, interviews, reminders, events] = await Promise.all([
+    const [evaluation, resumeEvaluation, history, notes, interviews, reminders, events] = await Promise.all([
       match.latestEvaluationId ? prisma.candidateEvaluation.findUnique({ where: { id: match.latestEvaluationId } }) : null,
-      prisma.candidateEvaluation.findMany({ where: { jobId: match.jobId, candidateId: match.candidateId }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, total: true, tier: true, rubricVersion: true, evidenceCoverage: true, engine: true, createdAt: true } }),
+      match.latestResumeEvaluationId ? prisma.candidateEvaluation.findUnique({ where: { id: match.latestResumeEvaluationId } }) : null,
+      prisma.candidateEvaluation.findMany({ where: { jobId: match.jobId, candidateId: match.candidateId }, orderBy: { createdAt: "desc" }, take: 20, select: { id: true, total: true, tier: true, rubricVersion: true, evidenceCoverage: true, engine: true, basis: true, createdAt: true } }),
       prisma.candidateNote.findMany({ where: { matchId: match.id }, orderBy: { createdAt: "desc" }, take: 50 }),
       prisma.interview.findMany({ where: { matchId: match.id }, orderBy: { scheduledAt: "desc" }, take: 20 }),
       prisma.reminder.findMany({ where: { matchId: match.id }, orderBy: { dueAt: "asc" }, take: 20 }),
       prisma.pipelineEvent.findMany({ where: { organizationId: recruiter.organizationId, OR: [{ matchId: match.id }, { candidateId: match.candidateId, kind: { in: ["resume_view", "resume_download"] } }] }, orderBy: { createdAt: "desc" }, take: 60 }),
     ]);
     return NextResponse.json({
-      match: { id: match.id, stage: match.stage, rejectionReason: match.rejectionReason, shortlisted: match.shortlisted, aiScore: match.score, overrideScore: match.overrideScore, overrideTier: match.overrideTier, overrideReason: match.overrideReason, overrideAt: match.overrideAt, job: match.job, candidate: match.candidate },
+      match: { id: match.id, stage: match.stage, rejectionReason: match.rejectionReason, shortlisted: match.shortlisted, aiScore: match.score, resumeScore: match.resumeScore, resumeTier: match.resumeTier, overrideScore: match.overrideScore, overrideTier: match.overrideTier, overrideReason: match.overrideReason, overrideAt: match.overrideAt, job: match.job, candidate: match.candidate },
       links: profileLinks(match.candidate),
-      evaluation, history, notes, interviews, reminders, events,
+      evaluation, resumeEvaluation, history, notes, interviews, reminders, events,
     });
   });
 }

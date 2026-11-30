@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { personKey } from "@/server/naukri/schema";
 import type { CardExtracted } from "./types";
 
 /**
@@ -125,6 +126,10 @@ export function parseCard(rawText: string): CardExtracted & { noticePeriod: stri
 
 /** Stable identity of a card: its own profile link when it has one, otherwise a fingerprint of the normalised text. */
 export function cardKey(rawText: string, profileUrl?: string | null): string {
+  // The same PERSON must get the same key under every search: the text and the link of a card change with the query (highlighted keywords, search ids),
+  // so when the card names a person and either their company or their experience, the key is name + normalised company + experience, nothing else.
+  const who = parseCard(rawText);
+  if (who.fullName && (who.currentCompany || who.expYears >= 0)) return `p_${personKey({ fullName: who.fullName, currentCompany: who.currentCompany, expYears: who.expYears }).slice(0, 40)}`;
   if (profileUrl && /^https?:/i.test(profileUrl)) {
     try {
       const url = new URL(profileUrl);

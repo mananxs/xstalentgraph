@@ -5,7 +5,7 @@ import type { JobDetails } from "@/server/repositories/jobRepository";
 import { scoringJob } from "@/server/extension/scoring";
 import { judgeCandidate } from "./aiJudge";
 import type { CandidateFacts, EvaluationResult } from "./evaluate";
-import { factsFromCandidateRow } from "./facts";
+import { factsForResume, factsFromCandidateRow } from "./facts";
 import { findIdentity, normEmail, normPhone, type IdentityProbe, type MatchReason } from "./identity";
 import { defaultRubric, isLegacyRubric, sanitizeRubric, upgradeRubric, type RubricData } from "./rubric";
 import { isShortlistedStage, isStage, STAGES, type Stage } from "./stages";
@@ -88,7 +88,7 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version,
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 } } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, textLen: p.facts.text.length } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },
@@ -98,10 +98,40 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     where: { jobId_candidateId: { jobId: p.job.id, candidateId: p.candidateId } },
     create: { jobId: p.job.id, candidateId: p.candidateId, stage: "sourced", ...data },
     update: data,
-    select: { id: true, stage: true },
+    select: { id: true, stage: true, resumeScore: true },
   });
-  if (match.stage === "new") await prisma.matchScore.update({ where: { id: match.id }, data: { stage: "sourced", stageChangedAt: new Date() } });
+  // The sort key: the CV score once the CV was scored, else this (profile) score.
+  await prisma.matchScore.update({ where: { id: match.id }, data: { rankScore: match.resumeScore ?? result.total, ...(match.stage === "new" ? { stage: "sourced", stageChangedAt: new Date() } : {}) } });
   return { evaluationId: evaluation.id, result, matchId: match.id, engine, aiError: judged.aiError };
+}
+
+/**
+ * Scores a candidate's CV against the job and stores it NEXT TO the profile score: `resumeScore` / `resumeTier` on the match, a "resume" evaluation in
+ * the history. The profile score, stage and any recruiter override are never touched; only the sort key (`rankScore`) moves to the CV score, so the
+ * best CV-matched candidates rise to the top. Returns null when the CV has too little text to judge.
+ */
+export async function scoreResume(p: { job: JobDetails; rubric: ActiveRubric; candidateId: string; resumeText: string; ai?: boolean }): Promise<{ resumeScore: number; tier: string; engine: string; summary: string } | null> {
+  const text = p.resumeText.replace(/\s+/g, " ").trim();
+  if (text.length < 200) return null;
+  const row = await prisma.candidate.findUnique({ where: { id: p.candidateId }, select: { name: true, headline: true, skills: true, experienceYears: true, ctc: true, noticePeriod: true, location: true, bio: true, profileText: true, resumeText: true } });
+  if (!row) return null;
+  const judged = await judgeCandidate({ ...scoringJob(p.job), description: p.job.description }, p.rubric.data, factsForResume(row, text), { ai: p.ai });
+  const result = judged.result;
+  const engine = judged.engine;
+  const evaluation = await prisma.candidateEvaluation.create({
+    data: {
+      organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version, basis: "resume",
+      total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, textLen: text.length, basis: "resume" } } as unknown as Prisma.InputJsonValue,
+      strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
+    },
+    select: { id: true },
+  });
+  await prisma.matchScore.updateMany({
+    where: { jobId: p.job.id, candidateId: p.candidateId },
+    data: { resumeScore: result.total, resumeTier: result.tier, resumeScoredAt: new Date(), latestResumeEvaluationId: evaluation.id, rankScore: result.total },
+  });
+  return { resumeScore: result.total, tier: result.tier, engine, summary: judged.summary };
 }
 
 /** Re-evaluates every candidate of a job under the CURRENT rubric (used after the rubric changes, when the recruiter asks for it). */
@@ -110,12 +140,12 @@ export async function rescoreJob(job: JobDetails, actorId: string | null, limit 
   const matches = await prisma.matchScore.findMany({
     where: { jobId: job.id },
     take: limit,
-    select: { candidate: { select: { id: true, name: true, headline: true, skills: true, experienceYears: true, ctc: true, noticePeriod: true, location: true, bio: true, profileText: true, resumeText: true } } },
+    select: { candidate: { select: { id: true, sources: true, name: true, headline: true, skills: true, experienceYears: true, ctc: true, noticePeriod: true, location: true, bio: true, profileText: true, resumeText: true } } },
   });
   let rescored = 0;
   for (const { candidate } of matches) {
     const captured = await prisma.capturedCandidate.findFirst({ where: { jobId: job.id, candidateId: candidate.id }, orderBy: { capturedAt: "desc" }, select: { rawText: true, parsed: true } });
-    const base = factsFromCandidateRow(candidate);
+    const base = factsFromCandidateRow(candidate, { includeResume: !candidate.sources.includes("naukri") });
     const parsed = (captured?.parsed ?? null) as Partial<CandidateFacts> & { noticeDays?: number; education?: string; prefLocations?: string; expectedCtcLpa?: number } | null;
     const facts: CandidateFacts = captured
       ? { ...base, text: `${captured.rawText}\n${base.text}`.slice(0, 20_000), education: parsed?.education || undefined, prefLocations: parsed?.prefLocations || undefined, expectedCtcLpa: typeof parsed?.expectedCtcLpa === "number" && parsed.expectedCtcLpa >= 0 ? parsed.expectedCtcLpa : null }

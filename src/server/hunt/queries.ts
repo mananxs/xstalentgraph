@@ -20,6 +20,9 @@ export interface CandidateRow {
   avatarUrl: string | null;
   /** The score shown everywhere: the recruiter's override when there is one, otherwise the evaluation. */
   score: number | null;
+  /** Score of the candidate's CV against the job (null = no CV scored). `score` is the profile / card score. */
+  resumeScore: number | null;
+  resumeTier: string | null;
   aiScore: number | null;
   tier: Tier | null;
   tierLabel: string | null;
@@ -75,12 +78,12 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
       ...(query.q ? { OR: [{ name: { contains: query.q, mode: "insensitive" } }, { headline: { contains: query.q, mode: "insensitive" } }, { skills: { has: query.q } }, { location: { contains: query.q, mode: "insensitive" } }] } : {}),
     },
   };
-  const orderBy: Prisma.MatchScoreOrderByWithRelationInput[] = query.sort === "recent" ? [{ updatedAt: "desc" }] : query.sort === "name" ? [{ candidate: { name: "asc" } }] : [{ overrideScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }];
+  const orderBy: Prisma.MatchScoreOrderByWithRelationInput[] = query.sort === "recent" ? [{ updatedAt: "desc" }] : query.sort === "name" ? [{ candidate: { name: "asc" } }] : [{ overrideScore: { sort: "desc", nulls: "last" } }, { rankScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }];
   const [total, rows] = await Promise.all([
     prisma.matchScore.count({ where }),
     prisma.matchScore.findMany({
       where,
-      orderBy: query.sort === "score" || !query.sort ? [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
+      orderBy: query.sort === "score" || !query.sort ? [{ rankScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
       take: Math.min(query.limit ?? 100, 300),
       skip: query.offset ?? 0,
       include: { candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
@@ -107,6 +110,8 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
       links: profileLinks(m.candidate),
       score: m.overrideScore ?? m.score,
       aiScore: m.score,
+      resumeScore: m.resumeScore,
+      resumeTier: m.resumeTier,
       tier,
       tierLabel: tier ? TIER_LABEL[tier] ?? tier : null,
       overridden: m.overrideScore !== null || m.overrideTier !== null,
