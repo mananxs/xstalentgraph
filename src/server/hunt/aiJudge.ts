@@ -31,13 +31,13 @@ const strings = (v: unknown, max = 6, len = 200) => (Array.isArray(v) ? v.map((x
 export const redact = (raw: string) => raw.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, " ").replace(/(\+?\d[\d\s-]{8,}\d)/g, " ");
 
 const DIMENSION_HELP: Record<DimensionKey, string> = {
-  skills: "Technical skills match: real, hands-on evidence of the must-have and nice-to-have skills. Skills shown in roles and achievements count for more than a keyword list.",
-  experience: "Relevant work experience: total years against the requirement AND how relevant their past roles and titles are to this job.",
-  projects: "Project relevance: projects and achievements described that are relevant to this job, with scale or measurable results. None described = no evidence (null).",
-  education: "Required qualifications / education: degree and certifications against what is required.",
-  tools: "Tools, technologies and frameworks: the listed tools actually shown in use.",
-  keywords: "Keywords and ATS compatibility: how many of the job's important keywords appear in the profile, as an applicant-tracking system would see it.",
-  domain: "Domain / industry knowledge: experience in this job's industry or problem domain.",
+  skills: "Technical skills / core competencies: real, hands-on evidence of the must-have and nice-to-have skills. Skills shown in roles and achievements count for more than a keyword list. This applies to ANY field: for a finance job these are accounting competencies, for a data job they are data-management competencies.",
+  experience: "Relevant experience and domain expertise: total years against the requirement, how relevant their past roles and titles are to this job, AND experience in this job's industry or problem domain.",
+  responsibilities: "Role and responsibility alignment: compare what this role is responsible for (the listed responsibilities) with what the candidate has actually been responsible for in past roles. Reward the same kind and level of duties, not the same words.",
+  projects: "Project experience and practical exposure: projects, implementations and achievements described that are relevant to this job, with scale or measurable results. None described = no evidence (null).",
+  education: "Education and certifications: degree and certifications against what the job asks for.",
+  tools: "Tools, technologies and platforms: the listed tools actually shown in use.",
+  softskills: "Communication, leadership and soft skills: judge ONLY from behaviour the text describes (led or mentored a team, presented to clients or executives, worked with stakeholders, cross-functional collaboration, training, publications), weighed against which of these the job asks for. A profile rarely proves them: if the text shows no sign at all, return null (it is then counted as neutral); never invent a soft skill from a job title alone and never guess personality.",
   compensation: "Expected (or current) CTC against the budget.",
   availability: "Notice period against the limit.",
   location: "Location against the job's location(s), allowing remote.",
@@ -59,7 +59,9 @@ function rubricBrief(rubric: RubricData, base: EvaluationResult): string {
       c.required?.length && `education: ${c.required.join(" / ")}`,
       c.targetTitles?.length && `target titles: ${c.targetTitles.join(", ")}`,
       c.tools?.length && `tools: ${c.tools.join(", ")}`,
-      c.keywords?.length && `keywords: ${c.keywords.join(", ")}`,
+      c.certifications?.length && `certifications: ${c.certifications.join(", ")}`,
+      c.responsibilities?.length && `responsibilities: ${c.responsibilities.join(" | ")}`,
+      c.softSkills?.length && `soft skills the job asks for: ${c.softSkills.join(", ")}`,
       c.industries?.length && `industries: ${c.industries.join(", ")}`,
     ].filter(Boolean).join("; ");
     lines.push(`- ${d.key} (${DIMENSION_LABEL[d.key]}, weight ${d.weight}): ${DIMENSION_HELP[d.key]}${target ? ` Target: ${target}.` : ""}`);

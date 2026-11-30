@@ -40,8 +40,7 @@ const good = (over: Record<string, unknown> = {}) => ({
     projects: { score: 80, reason: "Platform build with measurable results.", evidence: ["cut deploy time 40%"] },
     education: { score: 100, reason: "B.Tech.", evidence: [] },
     tools: { score: null, reason: "No extra tools shown.", evidence: [] },
-    keywords: { score: 70, reason: "Most keywords present.", evidence: [] },
-    domain: { score: 60, reason: "Infra background.", evidence: [] },
+    softskills: { score: null, reason: "No sign either way.", evidence: [] },
   },
   ...over,
 });
@@ -55,8 +54,10 @@ describe("AI judge", () => {
     const d = j.result.dimensions;
     assert.equal(d.skills!.score, 90);
     assert.equal(d.tools!.status, "missing", "null from the model = no evidence");
-    // every scored factor counts; the one with no evidence (tools, weight 10) earns 0: (90*30+100*25+80*15+100*10+0*10+70*5+60*5)/100
-    assert.equal(j.result.total, Math.round((90 * 30 + 100 * 25 + 80 * 15 + 100 * 10 + 0 * 10 + 70 * 5 + 60 * 5) / 100));
+    assert.equal(d.softskills!.status, "missing");
+    // The job lists no responsibilities, so that factor is left out (weights 30+20+15+5+10+5 = 85). Tools had no evidence and earns 0;
+    // soft skills had no sign either way and count as neutral (50): (90*30 + 100*20 + 80*15 + 100*5 + 0*10 + 50*5) / 85
+    assert.equal(j.result.total, Math.round((90 * 30 + 100 * 20 + 80 * 15 + 100 * 5 + 0 * 10 + 50 * 5) / 85));
   });
   it("keeps only evidence that is really in the candidate's text", async () => {
     replies = [good()];

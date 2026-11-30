@@ -32,7 +32,7 @@ export async function ensureRubric(job: JobDetails, actorId?: string | null): Pr
     const raw = await prisma.jobDescription.findUnique({ where: { id: job.id }, select: { rawText: true } });
     const upgraded = upgradeRubric(data, { ...job, rawText: raw?.rawText ?? null });
     try {
-      const created = await prisma.evaluationRubric.create({ data: { jobId: job.id, version: latest.version + 1, dimensions: upgraded.dimensions as unknown as Prisma.InputJsonValue, custom: upgraded.custom as unknown as Prisma.InputJsonValue, notes: "Upgraded to the standard rubric (technical skills 30, experience 25, projects 15, education 10, tools 10, keywords 5, domain 5). Re-score to apply.", createdById: actorId ?? null } });
+      const created = await prisma.evaluationRubric.create({ data: { jobId: job.id, version: latest.version + 1, dimensions: upgraded.dimensions as unknown as Prisma.InputJsonValue, custom: upgraded.custom as unknown as Prisma.InputJsonValue, notes: "Standard rubric applied (skills 30, experience 20, responsibilities 15, projects 15, education 5, tools 10, soft skills 5). Re-score to apply.", createdById: actorId ?? null } });
       return { id: created.id, version: created.version, data: upgraded };
     } catch {
       const again = await prisma.evaluationRubric.findFirstOrThrow({ where: { jobId: job.id }, orderBy: { version: "desc" } });

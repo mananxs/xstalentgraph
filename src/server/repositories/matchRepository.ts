@@ -137,7 +137,7 @@ export async function resetUnscoredMatches(
 ): Promise<void> {
   // Quick scores (offline fallback) are upgraded to a real AI score when the AI is available again.
   const includeQuick = options.includeQuickScores ?? false;
-  // Stale = scored by an OLD engine: no standard evaluation at all (the old GitHub matcher), or one in the previous dimension format.
+  // Stale = scored by an OLD engine: no standard evaluation at all (the old GitHub matcher), or one in an earlier dimension format (before the fixed standard rubric: it has no soft-skills factor).
   const includeStale = options.includeStale ?? false;
   await prisma.$executeRaw`
     UPDATE match_scores
@@ -148,7 +148,7 @@ export async function resetUnscoredMatches(
         OR (${includeQuick} AND "status" = 'completed' AND "model" IN ('heuristic', 'xs-hunt-standard'))
         OR (${includeStale} AND "status" = 'completed' AND "overrideScore" IS NULL AND (
           "latestEvaluationId" IS NULL
-          OR EXISTS (SELECT 1 FROM candidate_evaluations e WHERE e."id" = match_scores."latestEvaluationId" AND e."dimensions" ? 'career')
+          OR EXISTS (SELECT 1 FROM candidate_evaluations e WHERE e."id" = match_scores."latestEvaluationId" AND (e."dimensions" ? 'career' OR NOT (e."dimensions" ? 'softskills')))
         ))
       )
   `;
@@ -161,7 +161,7 @@ export async function countStaleMatches(jobId: string): Promise<number> {
     FROM match_scores m
     LEFT JOIN candidate_evaluations e ON e."id" = m."latestEvaluationId"
     WHERE m."jobId" = ${jobId}::uuid AND m."status" = 'completed' AND m."overrideScore" IS NULL
-      AND (m."latestEvaluationId" IS NULL OR e."dimensions" ? 'career')
+      AND (m."latestEvaluationId" IS NULL OR e."dimensions" ? 'career' OR NOT (e."dimensions" ? 'softskills'))
   `;
   return rows[0]?.n ?? 0;
 }

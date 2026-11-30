@@ -1,35 +1,57 @@
 import type { JobDetails } from "@/server/repositories/jobRepository";
 
-/** The seven standard evaluation dimensions. */
 /**
- * The standard rubric (modelled on the usual hiring scorecard): seven SCORED factors that add up to 100, then three optional "fit flags"
- * (compensation, notice period, location) that are shown on every candidate but weigh 0 until a recruiter gives them a weight.
- * It is a standard, not a rule: every weight, target and the on/off switch is editable per job.
+ * THE standard rubric of XS-Hunt: seven SCORED factors with FIXED weights that add up to 100, then three "fit flags" (compensation, notice
+ * period, location) that are shown on every candidate but never score. Nobody can change the weights, switch a factor off or add a criterion:
+ * the weights are applied again from this file whenever a rubric is saved or loaded, so every candidate of every job is judged the same way.
+ * What IS flexible is the TARGET of each factor, which is read from the job description (the skills, years, responsibilities, tools,
+ * certifications ... this job asks for), so the same standard fits an MDM consultant, an accountant or a React developer.
+ *
+ *   Technical skills / core competencies         30
+ *   Relevant experience & domain expertise       20
+ *   Role & responsibility alignment              15
+ *   Project experience & practical exposure      15
+ *   Education & certifications                    5
+ *   Tools, technologies & platforms              10
+ *   Communication, leadership & soft skills       5
  */
-export const DIMENSION_KEYS = ["skills", "experience", "projects", "education", "tools", "keywords", "domain", "compensation", "availability", "location"] as const;
+export const SCORED_KEYS = ["skills", "experience", "responsibilities", "projects", "education", "tools", "softskills"] as const;
+export const FLAG_KEYS = ["compensation", "availability", "location"] as const;
+export const DIMENSION_KEYS = [...SCORED_KEYS, ...FLAG_KEYS] as const;
 export type DimensionKey = (typeof DIMENSION_KEYS)[number];
 
 export const DIMENSION_LABEL: Record<DimensionKey, string> = {
-  skills: "Technical skills match",
-  experience: "Relevant work experience",
-  projects: "Project relevance",
-  education: "Required qualifications / education",
-  tools: "Tools, technologies & frameworks",
-  keywords: "Keywords & ATS compatibility",
-  domain: "Domain / industry knowledge",
+  skills: "Technical skills / core competencies",
+  experience: "Relevant experience & domain expertise",
+  responsibilities: "Role & responsibility alignment",
+  projects: "Project experience & practical exposure",
+  education: "Education & certifications",
+  tools: "Tools, technologies & platforms",
+  softskills: "Communication, leadership & soft skills",
   compensation: "Compensation fit",
   availability: "Availability (notice period)",
   location: "Location fit",
 };
 
-/** The keys of the previous rubric format. A rubric that still has "career" is upgraded to the standard one. */
-export const LEGACY_KEYS = ["career"] as const;
+/** The fixed weights. They add up to 100. The flags weigh 0. */
+export const STANDARD_WEIGHTS: Readonly<Record<DimensionKey, number>> = Object.freeze({
+  skills: 30, experience: 20, responsibilities: 15, projects: 15, education: 5, tools: 10, softskills: 5, compensation: 0, availability: 0, location: 0,
+});
+/** Same thing under its old name. */
+export const DEFAULT_WEIGHTS = STANDARD_WEIGHTS;
+/** Dimensions that count towards the score. The others are shown as flags only. */
+export const SCORED_BY_DEFAULT: ReadonlySet<DimensionKey> = new Set(SCORED_KEYS);
+export const TOTAL_WEIGHT = SCORED_KEYS.reduce((sum, key) => sum + STANDARD_WEIGHTS[key], 0);
+
+/** Keys of earlier rubric formats. A rubric that still has one of them is upgraded to the standard one. */
+export const LEGACY_KEYS = ["career", "keywords", "domain"] as const;
 
 export interface RubricDimension {
   key: DimensionKey;
   label: string;
-  /** Relative weight (any positive number; they are normalised). 0 or enabled=false removes the dimension. */
+  /** Always the standard weight (see STANDARD_WEIGHTS). Kept in the stored data so older readers keep working; it cannot be changed. */
   weight: number;
+  /** Always true for the seven scored factors, false for the flags. */
   enabled: boolean;
   config: {
     mustHave?: string[];
@@ -41,21 +63,29 @@ export interface RubricDimension {
     maxNoticeDays?: number | null;
     locations?: string[];
     remote?: boolean;
+    /** Degrees the job asks for (education). */
     required?: string[];
+    /** Certifications the job asks for (education). */
+    certifications?: string[];
     targetTitles?: string[];
+    /** Industries / domains the job is in (experience). Empty = the job's own industry is used. */
     industries?: string[];
-    /** Tools, technologies and frameworks the job asks for (beyond the must-have skills). */
+    /** Tools, technologies and platforms the job asks for (beyond the must-have skills). */
     tools?: string[];
-    /** Keywords an ATS would look for in the CV. */
+    /** What the role is responsible for, one short line each, read from the JD (role & responsibility alignment). */
+    responsibilities?: string[];
+    /** Soft skills the JD names: any of "leadership", "communication", "stakeholder management", "collaboration" (soft skills). */
+    softSkills?: string[];
+    /** Legacy, ignored. */
     keywords?: string[];
   };
 }
 
+/** Kept only so stored rubrics of older versions still load. Custom criteria are no longer used or accepted. */
 export interface CustomCriterion {
   name: string;
   weight: number;
   description?: string;
-  /** Words that count as evidence of the criterion in the candidate's text. */
   keywords: string[];
 }
 
@@ -63,10 +93,6 @@ export interface RubricData {
   dimensions: RubricDimension[];
   custom: CustomCriterion[];
 }
-
-export const DEFAULT_WEIGHTS: Record<DimensionKey, number> = { skills: 30, experience: 25, projects: 15, education: 10, tools: 10, keywords: 5, domain: 5, compensation: 0, availability: 0, location: 0 };
-/** Dimensions that count towards the score by default. The others are shown as flags until given a weight. */
-export const SCORED_BY_DEFAULT: ReadonlySet<DimensionKey> = new Set(["skills", "experience", "projects", "education", "tools", "keywords", "domain"]);
 
 const EDUCATION_WORDS: Array<[RegExp, string]> = [
   [/\bb\.?\s?tech\b|bachelor of technology/i, "B.Tech"],
@@ -89,15 +115,63 @@ export function readJdConstraints(text: string): { maxLpa: number | null; maxNot
   };
 }
 
-const STOP = new Set(["and", "the", "for", "with", "you", "our", "are", "will", "have", "has", "from", "that", "this", "your", "experience", "years", "year", "work", "team", "ability", "strong", "good", "knowledge", "senior", "junior", "lead"]);
+const CERT_PATTERNS: RegExp[] = [
+  /\b(PMP|PRINCE2|CISSP|CISA|CISM|CEH|CPA|CFA|FRM|ACCA|CMA|ITIL(?:\s*v?\d)?|CSM|CSPO|SAFe(?:\s*Agilist)?|Six Sigma(?:\s+(?:Green|Black) Belt)?|CKA|CKAD|CKS|TOGAF|CCNA|CCNP|OCP|SHRM-?\w*|PHR|SPHR)\b/g,
+  /\b((?:AWS|Azure|Google Cloud|GCP|Salesforce|SAP|Oracle|Informatica|Snowflake|Databricks|Microsoft)\s+(?:Certified\s+)?[A-Z][\w -]{2,40}?)\s+(?:certif\w+)/g,
+  /\bcertified\s+([A-Z][\w +/-]{2,40})/g,
+];
 
-/** Words an ATS would look for: the job title's words plus every skill and technology the JD names. */
-function atsKeywords(job: JobDetails): string[] {
-  const title = job.title.toLowerCase().split(/[^a-z0-9+#.]+/).filter((w) => w.length >= 3 && !STOP.has(w));
-  return [...new Set([...job.requiredSkills, ...job.languages, ...job.preferredSkills, ...job.technologies, ...title].map((k) => k.trim()).filter(Boolean))].slice(0, 25);
+/** Certifications the JD names (a short, conservative list: only well-known credentials or an explicit "<name> certified"). */
+export function readCertifications(text: string): string[] {
+  const found: string[] = [];
+  for (const re of CERT_PATTERNS) for (const m of text.matchAll(re)) found.push((m[1] ?? m[0]).replace(/\s+/g, " ").trim());
+  return [...new Set(found.filter((c) => c.length >= 3 && c.length <= 50))].slice(0, 10);
 }
 
-/** The first rubric of a job: the standard factors filled from what the JD says. */
+const ACTION_START = /^(?:to\s+)?(?:lead|manage|own|drive|design|develop|build|implement|deliver|define|create|maintain|support|coordinate|collaborate|work|partner|ensure|analy[sz]e|review|monitor|prepare|plan|execute|govern|migrate|integrate|configure|administer|optimi[sz]e|mentor|train|report|resolve|document|identify|establish|evaluate|oversee|handle|perform|conduct|provide|guide|engage|communicate|present|negotiate|source|screen|recruit|close|sell|prospect|audit|reconcile|forecast|test|deploy|automate|troubleshoot|translate|facilitate)\b/i;
+const RESP_HEADING = /^(?:key\s+|main\s+|core\s+)?(?:responsibilit(?:y|ies)|duties|what you(?:'|’)?ll do|what you will do|role (?:and|&) responsibilit(?:y|ies)|the role|day[- ]to[- ]day|your role|job duties|accountabilit(?:y|ies))\s*:?\s*$/i;
+const END_HEADING = /^(?:requirements?|qualifications?|required skills?|key skills?|skills|preferred|nice to have|good to have|benefits|about (?:us|the company)|who you are|what we offer|education|eligibility|perks|experience)\s*:?\s*$/i;
+
+/** What the role is responsible for: the lines under a "Responsibilities" style heading, else the sentences that start with a duty verb. */
+export function readResponsibilities(text: string): string[] {
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/^[\s*\u2022\u00b7\-\u2013\u2014>\d.)]+/, "").trim());
+  const out: string[] = [];
+  let inside = false;
+  for (const line of lines) {
+    if (!line) continue;
+    if (RESP_HEADING.test(line)) { inside = true; continue; }
+    if (inside && END_HEADING.test(line)) { inside = false; continue; }
+    if (inside && line.length >= 12 && line.length <= 220 && !/:$/.test(line)) out.push(line);
+  }
+  if (out.length === 0) {
+    for (const sentence of text.split(/\n+|(?<=[.!?])\s+/).map((l) => l.replace(/^[\s*\u2022\-\u2013]+/, "").trim())) {
+      if (sentence.length >= 20 && sentence.length <= 220 && ACTION_START.test(sentence)) out.push(sentence);
+    }
+  }
+  return [...new Set(out.map((l) => l.replace(/\.$/, "")))].slice(0, 10);
+}
+
+const SOFT_JD: Array<[string, RegExp]> = [
+  ["leadership", /\b(lead(?:ership|ing)?|mentor\w*|manage[sd]?\s+(?:a\s+)?team|team lead|people management|coach\w*|supervis\w+|ownership)\b/i],
+  ["communication", /\b(communicat\w+|presentation\w*|present(?:ing)?\s+to|written and verbal|verbal|articulate|storytelling|documentation|training)\b/i],
+  ["stakeholder management", /\b(stakeholders?|client[- ]facing|customer[- ]facing|business partners?|executive|senior management|account management)\b/i],
+  ["collaboration", /\b(collaborat\w+|cross[- ]functional|team player|work(?:ing)? closely|partner(?:ing)? with)\b/i],
+];
+
+/** Soft skills the JD itself asks for. Empty when it names none (then all four are looked for, with a lower bar). */
+export function readSoftSkills(text: string): string[] {
+  return SOFT_JD.filter(([, re]) => re.test(text)).map(([name]) => name);
+}
+
+/** Industry words a JD states outright ("in the retail industry", "banking domain"). Conservative: empty when unsure. */
+export function readIndustries(text: string): string[] {
+  const found: string[] = [];
+  for (const m of text.matchAll(/\b(?:in|within|across)\s+(?:the\s+)?([a-z][a-z &/-]{3,30}?)\s+(?:industry|sector|domain|vertical)\b/gi)) found.push(m[1]!.trim());
+  for (const m of text.matchAll(/\b(banking|fintech|insurance|healthcare|pharma(?:ceutical)?s?|retail|e-?commerce|telecom|manufacturing|logistics|automotive|energy|oil (?:and|&) gas|real estate|edtech|media|aviation|fmcg|consumer goods)\b/gi)) found.push(m[1]!.trim());
+  return [...new Set(found.map((f) => f.toLowerCase()).filter((f) => !/^(the|a|an|our|this|that)$/.test(f)))].slice(0, 6);
+}
+
+/** The first rubric of a job: the standard factors, each with its target filled from what the JD says. */
 export function defaultRubric(job: JobDetails & { rawText?: string | null }): RubricData {
   const text = `${job.title}\n${job.description}\n${job.rawText ?? ""}`;
   const c = readJdConstraints(text);
@@ -107,56 +181,75 @@ export function defaultRubric(job: JobDetails & { rawText?: string | null }): Ru
   const tools = [...new Set([...job.technologies, ...job.handsOn, ...job.preferredSkills].map((t) => t.trim()).filter((t) => t && !lower.has(t.toLowerCase())))].slice(0, 20);
   const config: Record<DimensionKey, RubricDimension["config"]> = {
     skills: { mustHave: must, nice: job.preferredSkills },
-    experience: { minYears: years, maxYears: years ? years + 5 : null, targetTitles: [job.title] },
+    experience: { minYears: years, maxYears: years ? years + 5 : null, targetTitles: [job.title], industries: readIndustries(text) },
+    responsibilities: { responsibilities: readResponsibilities(`${job.description}\n${job.rawText ?? ""}`) },
     projects: {},
-    education: { required: c.education },
+    education: { required: c.education, certifications: readCertifications(text) },
     tools: { tools },
-    keywords: { keywords: atsKeywords(job) },
-    domain: { industries: [] },
+    softskills: { softSkills: readSoftSkills(text) },
     compensation: { minLpa: null, maxLpa: c.maxLpa },
     availability: { maxNoticeDays: c.maxNoticeDays ?? 60 },
     location: { locations: job.locations, remote: job.remoteAllowed },
   };
   return {
-    dimensions: DIMENSION_KEYS.map((key) => ({ key, label: DIMENSION_LABEL[key], weight: DEFAULT_WEIGHTS[key], enabled: SCORED_BY_DEFAULT.has(key), config: config[key] })),
+    dimensions: DIMENSION_KEYS.map((key) => ({ key, label: DIMENSION_LABEL[key], weight: STANDARD_WEIGHTS[key], enabled: SCORED_BY_DEFAULT.has(key), config: config[key] })),
     custom: [],
   };
 }
 
-/** True when a stored rubric is in the previous format (it has "career" or lacks the standard factors). */
-export const isLegacyRubric = (data: RubricData): boolean => !Array.isArray(data.dimensions) || data.dimensions.some((d) => (LEGACY_KEYS as readonly string[]).includes(d.key)) || !data.dimensions.some((d) => d.key === "projects");
+/**
+ * True when a stored rubric is not the current standard: an older format (has "career", "keywords" or "domain", or lacks "responsibilities"
+ * / "softskills"), OR any weight, switch or custom criterion differs from the fixed standard. Such a rubric is replaced on load.
+ */
+export const isLegacyRubric = (data: RubricData): boolean => {
+  if (!Array.isArray(data.dimensions)) return true;
+  if (data.dimensions.some((d) => (LEGACY_KEYS as readonly string[]).includes(d.key))) return true;
+  if (DIMENSION_KEYS.some((key) => !data.dimensions.some((d) => d.key === key))) return true;
+  if (Array.isArray(data.custom) && data.custom.length > 0) return true;
+  return data.dimensions.some((d) => d.weight !== STANDARD_WEIGHTS[d.key] || d.enabled !== SCORED_BY_DEFAULT.has(d.key));
+};
 
 /**
- * Upgrades a rubric of the previous format to the standard one: new weights, the new factors, and everything the recruiter had set
- * (must-have skills, years, titles, location, budget, notice, education, custom criteria) carried over.
+ * Upgrades a stored rubric to the standard one: the fixed weights are applied, and everything the recruiter had set as a TARGET (must-have
+ * skills, years, titles, location, budget, notice, education, tools, industries) is carried over. Custom criteria and edited weights are dropped.
  */
 export function upgradeRubric(old: RubricData, job: JobDetails & { rawText?: string | null }): RubricData {
   const fresh = defaultRubric(job);
   const was = new Map((Array.isArray(old.dimensions) ? old.dimensions : []).map((d) => [d.key as string, d]));
+  const career = was.get("career");
   const dimensions = fresh.dimensions.map((d) => {
     const prev = was.get(d.key);
-    const career = was.get("career");
     const config = { ...d.config };
-    if (prev?.config) Object.assign(config, prev.config);
-    if (d.key === "experience" && career?.config.targetTitles?.length) config.targetTitles = career.config.targetTitles;
-    if (d.key === "domain" && career?.config.industries?.length) config.industries = career.config.industries;
+    if (prev?.config) {
+      const { keywords: _legacy, ...kept } = prev.config;
+      void _legacy;
+      for (const [k, v] of Object.entries(kept)) if (v !== undefined && !(Array.isArray(v) && v.length === 0)) (config as Record<string, unknown>)[k] = v;
+    }
+    if (d.key === "experience") {
+      const industries = was.get("domain")?.config.industries ?? career?.config.industries;
+      if (industries?.length) config.industries = industries;
+      if (career?.config.targetTitles?.length) config.targetTitles = career.config.targetTitles;
+    }
     return { ...d, config };
   });
-  return { dimensions, custom: Array.isArray(old.custom) ? old.custom : [] };
+  return { dimensions, custom: [] };
 }
 
-/** Validates and cleans a rubric coming from the browser. Unknown keys are dropped; weights are clamped. */
+/**
+ * Validates and cleans a rubric coming from the browser. The TARGETS (skills, years, titles, locations, budget ...) are accepted and cleaned;
+ * the weights, the on/off switches and custom criteria are NOT: the fixed standard is always applied, whatever was sent.
+ */
 export function sanitizeRubric(input: unknown, fallback: RubricData): RubricData {
   const raw = (input ?? {}) as Partial<RubricData>;
   const byKey = new Map((Array.isArray(raw.dimensions) ? raw.dimensions : []).map((d) => [d?.key, d]));
-  const num = (value: unknown, fb: number) => (typeof value === "number" && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : fb);
-  const list = (value: unknown, fb: string[] = []) => (Array.isArray(value) ? value.map(String).map((s) => s.trim()).filter(Boolean).slice(0, 40) : fb);
+  const list = (value: unknown, fb: string[] = [], len = 200) => (Array.isArray(value) ? value.map(String).map((s) => s.trim().slice(0, len)).filter(Boolean).slice(0, 40) : fb);
   const optNum = (value: unknown, fb: number | null | undefined) => (value === null ? null : typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : (fb ?? null));
-  const dimensions = fallback.dimensions.map((base) => {
-    const d = byKey.get(base.key);
-    if (!d) return base;
-    const c = (d.config ?? {}) as RubricDimension["config"];
+  const dimensions = DIMENSION_KEYS.map((key) => {
+    const base = fallback.dimensions.find((d) => d.key === key) ?? { key, label: DIMENSION_LABEL[key], weight: STANDARD_WEIGHTS[key], enabled: SCORED_BY_DEFAULT.has(key), config: {} };
+    const d = byKey.get(key);
+    const c = (d?.config ?? {}) as RubricDimension["config"];
     const config: RubricDimension["config"] = { ...base.config };
+    delete config.keywords;
     if ("mustHave" in c) config.mustHave = list(c.mustHave, base.config.mustHave);
     if ("nice" in c) config.nice = list(c.nice, base.config.nice);
     if ("minYears" in c) config.minYears = optNum(c.minYears, base.config.minYears);
@@ -167,15 +260,13 @@ export function sanitizeRubric(input: unknown, fallback: RubricData): RubricData
     if ("locations" in c) config.locations = list(c.locations, base.config.locations);
     if ("remote" in c) config.remote = Boolean(c.remote);
     if ("required" in c) config.required = list(c.required, base.config.required);
+    if ("certifications" in c) config.certifications = list(c.certifications, base.config.certifications);
     if ("targetTitles" in c) config.targetTitles = list(c.targetTitles, base.config.targetTitles);
     if ("industries" in c) config.industries = list(c.industries, base.config.industries);
     if ("tools" in c) config.tools = list(c.tools, base.config.tools);
-    if ("keywords" in c) config.keywords = list(c.keywords, base.config.keywords);
-    return { ...base, weight: num(d.weight, base.weight), enabled: d.enabled !== false, config };
+    if ("responsibilities" in c) config.responsibilities = list(c.responsibilities, base.config.responsibilities, 220);
+    if ("softSkills" in c) config.softSkills = list(c.softSkills, base.config.softSkills, 40);
+    return { key, label: DIMENSION_LABEL[key], weight: STANDARD_WEIGHTS[key], enabled: SCORED_BY_DEFAULT.has(key), config };
   });
-  const custom = (Array.isArray(raw.custom) ? raw.custom : [])
-    .map((item) => ({ name: String(item?.name ?? "").trim().slice(0, 60), weight: num(item?.weight, 5), description: String(item?.description ?? "").slice(0, 300), keywords: list(item?.keywords) }))
-    .filter((item) => item.name && item.keywords.length > 0)
-    .slice(0, 10);
-  return { dimensions, custom };
+  return { dimensions, custom: [] };
 }

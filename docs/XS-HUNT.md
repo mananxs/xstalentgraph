@@ -61,18 +61,24 @@ and the candidate's text and gives each rubric dimension a 0-100 score with a on
 candidate's text are dropped; an answer about a different name is refused). `null` = no evidence = missing information, not a bad score.
 The total is the rubric-weighted mean of those scores over **every scored factor**; a factor with no evidence earns 0, so one strong match
 (e.g. only the job title) can never make a candidate look like a perfect fit. The same must-have gate applies. `evidenceCoverage` says how
-much of the rubric the profile proves and sets the tier (Provisional / Needs more info). Weights and targets edited in the rubric decide the result.
+much of the rubric the profile proves and sets the tier (Provisional / Needs more info). The weights are fixed (see below); only the targets read from the job decide what each factor looks for.
 
-**The standard rubric** (editable per job, not rigid): technical skills match 30, relevant work experience 25, project relevance 15, required
-qualifications / education 10, tools, technologies & frameworks 10, keywords & ATS compatibility 5, domain / industry knowledge 5 = 100.
-Compensation, notice period and location are optional *flags* (weight 0): shown on every candidate, counted only if you give them a weight.
-Jobs created before this change are upgraded automatically to the next rubric version (your skills, years, titles, budget, notice, locations,
-education and custom criteria carry over); press Re-score to apply it to existing candidates. Your own Groq / Gemini key is used first, then the platform's. If no AI is available, or the answer cannot be
+**The standard rubric** (fixed weights, flexible targets): technical skills / core competencies 30, relevant experience & domain expertise 20,
+role & responsibility alignment 15, project experience & practical exposure 15, tools, technologies & platforms 10, education & certifications 5,
+communication, leadership & soft skills 5 = 100. **Nobody can change the weights, switch a factor off or add a criterion**: they are re-applied
+from `src/server/hunt/rubric.ts` whenever a rubric is saved or loaded (the UI shows them read-only and the API ignores any weight sent).
+What stays flexible is what each factor *looks for*: skills, years and titles, the role's responsibilities, tools, degrees and certifications,
+industries and the soft skills the job names are read from the JD and can be corrected per job. A factor the JD gives nothing to compare
+(e.g. no certification asked for) is left out and the others are scaled to fill the score. Soft skills are judged only from behaviour the profile
+describes (led a team, presented to clients, cross-functional work); with no sign either way the factor counts as **neutral (half marks)**, not as
+zero and not as missing information. Compensation, notice period and location are *flags* (weight 0): shown on every candidate, never scored.
+Rubrics saved before this change (other weights, keywords / domain factors, custom criteria) are replaced automatically by the next rubric version
+(targets carry over) and their candidates are re-scored by the next sourcing run, or press Re-score. Your own Groq / Gemini key is used first, then the platform's. If no AI is available, or the answer cannot be
 trusted, the card is scored by the offline rule engine and **labelled "Quick score (rules)"**, never passed off as AI. A card is judged once per
 rubric version (cached); a rule-scored card is retried with the AI after 10 minutes. This costs AI quota for every captured card.
 It will be close to what a general chatbot says about the same CV, not identical.
 
-The rule engine (fallback) scores the same factors offline (`src/server/hunt/evaluate.ts`) plus custom criteria. Each factor is
+The rule engine (fallback) scores the same factors offline (`src/server/hunt/evaluate.ts`) (there are no custom criteria any more). Each factor is
 `confirmed`, `mismatch`, `missing` (earns 0 and is listed under "not shown") or `skipped` (the rubric sets no requirement: left out of the total). Tiers: Strong (75+), Potential (55-74), Weak, Provisional (<70% of the rubric had data), Needs More Info
 (<40%). Recruiter overrides keep the AI result and require a reason.
 

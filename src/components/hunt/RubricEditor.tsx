@@ -1,27 +1,27 @@
 "use client";
 
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
-import { History, Plus, Trash2 } from "lucide-react";
+import { History } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
-import { hunt, type RubricData, type RubricDimension } from "@/lib/hunt";
+import { hunt, type RubricData } from "@/lib/hunt";
 import { ChipInput } from "../ChipInput";
 import { Badge, Button, Card, inputClass, Notice, Skeleton } from "./ui";
 
 const HELP: Record<string, string> = {
-  skills: "Technical skills match: must-have and nice-to-have skills, read from the JD.",
-  experience: "Relevant work experience: years against the requirement, and how relevant past roles are to the target titles.",
-  projects: "Project relevance: projects and achievements that touch this job's skills, with measurable results. Nothing described counts as no evidence.",
-  tools: "Tools, technologies and frameworks the job asks for, beyond the must-have skills.",
-  keywords: "Keywords and ATS compatibility: how many of these keywords appear in the profile.",
-  domain: "Domain / industry knowledge. With no industries listed, the job's own industry is used.",
-  compensation: "Optional flag (weight 0 by default). Budget in LPA. Give it a weight to count it in the score.",
-  availability: "Optional flag (weight 0 by default). Longest acceptable notice period in days.",
-  location: "Optional flag (weight 0 by default). Cities you can hire in; remote forgives a different city.",
-  education: "Required qualifications: accepted degrees. With none listed, this factor is left out of the score.",
+  skills: "Technical skills / core competencies the job asks for, read from the JD. Works for any field.",
+  experience: "Years against the requirement, how relevant past roles are to the target titles, and experience in the job's industry or domain.",
+  responsibilities: "What this role is responsible for (read from the JD). Candidates are matched on the duties they have already carried out.",
+  projects: "Projects and achievements that touch this job's skills, with measurable results. Nothing described counts as no evidence.",
+  tools: "Tools, technologies and platforms the job asks for, beyond the core skills.",
+  softskills: "A profile can only hint at these, so they are read from what the person did (led a team, presented to clients, worked across functions). With no sign either way the factor counts as neutral, not zero.",
+  compensation: "Flag only, never scored. Budget in LPA.",
+  availability: "Flag only, never scored. Longest acceptable notice period in days.",
+  location: "Flag only, never scored. Cities you can hire in; remote forgives a different city.",
+  education: "Degrees and certifications the job asks for. If the job asks for neither, this factor is left out and the others are scaled to fill the score.",
 };
 
-/** The standard rubric of a job (seven scored factors, three optional flags): AI-extracted from the JD, editable weights and criteria, versioned, optional re-scoring. */
+/** The standard rubric of a job: seven scored factors with FIXED weights (not editable), three unscored flags, targets read from the JD and correctable, versioned, optional re-scoring. */
 export function RubricEditor({ jobId, canEdit, onSaved }: { jobId: string; canEdit: boolean; onSaved: () => void }) {
   const [data, setData] = useState<RubricData | null>(null);
   const [version, setVersion] = useState(0);
@@ -36,7 +36,6 @@ export function RubricEditor({ jobId, canEdit, onSaved }: { jobId: string; canEd
   useEffect(() => { void load(); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId]);
 
-  const setDim = (key: string, patch: Partial<RubricDimension>) => setData((d) => d && { ...d, dimensions: d.dimensions.map((x) => (x.key === key ? { ...x, ...patch } : x)) });
   const setCfg = (key: string, patch: Record<string, unknown>) => setData((d) => d && { ...d, dimensions: d.dimensions.map((x) => (x.key === key ? { ...x, config: { ...x.config, ...patch } } : x)) });
   const cfg = (key: string) => data?.dimensions.find((d) => d.key === key)?.config ?? {};
   const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
@@ -62,82 +61,67 @@ export function RubricEditor({ jobId, canEdit, onSaved }: { jobId: string; canEd
   }
 
   if (!data) return error ? <Notice>{error}</Notice> : <Skeleton className="h-64" />;
-  const total = data.dimensions.filter((d) => d.enabled).reduce((s, d) => s + d.weight, 0) + data.custom.reduce((s, c) => s + c.weight, 0);
+  const scored = data.dimensions.filter((d) => d.enabled);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold text-zinc-950">Evaluation rubric <Badge tone="indigo">version {version}</Badge></h2>
-          <p className="text-sm text-zinc-600">How candidates are judged for this job, separate from Naukri search filters. Weights are relative: they are normalised, so only the proportions matter.</p>
+          <p className="text-sm text-zinc-600">
+            One fixed standard for every job: the weights below cannot be changed by anyone, so every candidate is judged the same way. What each factor looks for is read from this job&apos;s description, and you can correct those targets.
+          </p>
         </div>
       </div>
 
-      <ul className="space-y-3">
-        {data.dimensions.map((d) => {
-          const share = d.enabled && total > 0 ? Math.round((d.weight / total) * 100) : 0;
-          return (
-            <li key={d.key}>
-              <Card className="space-y-2 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <label className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
-                    <input type="checkbox" className="size-4 accent-[#4f46e5]" disabled={!canEdit} checked={d.enabled} onChange={(e) => setDim(d.key, { enabled: e.target.checked })} /> {d.label}
-                  </label>
-                  <div className="flex items-center gap-2 text-xs text-zinc-600">
-                    <label htmlFor={`w-${d.key}`}>Weight</label>
-                    <input id={`w-${d.key}`} type="range" min={0} max={100} value={d.weight} disabled={!canEdit || !d.enabled} onChange={(e) => setDim(d.key, { weight: Number(e.target.value) })} className="accent-[#4f46e5]" />
-                    <span className="w-8 tabular-nums text-zinc-900">{d.weight}</span>
-                    <Badge>{share}% of score</Badge>
-                  </div>
-                </div>
-                <p className="text-xs text-zinc-500">{HELP[d.key]}</p>
-                {d.enabled && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {d.key === "skills" && (<>
-                      <ChipInput label="Must-have skills" values={list(d.config.mustHave)} onChange={(v) => setCfg("skills", { mustHave: v })} placeholder="Add skill" />
-                      <ChipInput label="Nice-to-have skills" values={list(d.config.nice)} onChange={(v) => setCfg("skills", { nice: v })} placeholder="Add skill" />
-                    </>)}
-                    {d.key === "experience" && (<>
-                      <Num label="Minimum years" value={numVal(cfg("experience").minYears)} onChange={(s) => setCfg("experience", { minYears: num(s) })} />
-                      <Num label="Maximum years" value={numVal(cfg("experience").maxYears)} onChange={(s) => setCfg("experience", { maxYears: num(s) })} />
-                      <div className="sm:col-span-2"><ChipInput label="Target job titles" values={list(d.config.targetTitles)} onChange={(v) => setCfg("experience", { targetTitles: v })} placeholder="Add title" /></div>
-                    </>)}
-                    {d.key === "compensation" && (<>
-                      <Num label="Budget minimum (LPA)" value={numVal(cfg("compensation").minLpa)} onChange={(s) => setCfg("compensation", { minLpa: num(s) })} />
-                      <Num label="Budget maximum (LPA)" value={numVal(cfg("compensation").maxLpa)} onChange={(s) => setCfg("compensation", { maxLpa: num(s) })} />
-                    </>)}
-                    {d.key === "availability" && <Num label="Maximum notice period (days)" value={numVal(cfg("availability").maxNoticeDays)} onChange={(s) => setCfg("availability", { maxNoticeDays: num(s) })} />}
-                    {d.key === "location" && (<>
-                      <LocationAutocomplete label="Locations" values={list(d.config.locations)} onChange={(v) => setCfg("location", { locations: v })} placeholder="Add city" />
-                      <label className="flex items-center gap-2 self-end text-sm text-zinc-700"><input type="checkbox" className="accent-[#4f46e5]" disabled={!canEdit} checked={Boolean(d.config.remote)} onChange={(e) => setCfg("location", { remote: e.target.checked })} /> Remote work is allowed</label>
-                    </>)}
-                    {d.key === "education" && <ChipInput label="Accepted education" values={list(d.config.required)} onChange={(v) => setCfg("education", { required: v })} placeholder="e.g. B.Tech" />}
-                    {d.key === "tools" && <div className="sm:col-span-2"><ChipInput label="Tools, technologies and frameworks" values={list(d.config.tools)} onChange={(v) => setCfg("tools", { tools: v })} placeholder="Add tool" /></div>}
-                    {d.key === "keywords" && <div className="sm:col-span-2"><ChipInput label="ATS keywords" values={list(d.config.keywords)} onChange={(v) => setCfg("keywords", { keywords: v })} placeholder="Add keyword" /></div>}
-                    {d.key === "domain" && <div className="sm:col-span-2"><ChipInput label="Industries (optional)" values={list(d.config.industries)} onChange={(v) => setCfg("domain", { industries: v })} placeholder="Add industry" /></div>}
-                  </div>
-                )}
-              </Card>
-            </li>
-          );
-        })}
-      </ul>
-
-      <Card className="space-y-3 p-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-zinc-950">Custom criteria</h3>
-          {canEdit && data.custom.length < 10 && <Button size="sm" onClick={() => setData({ ...data, custom: [...data.custom, { name: "", weight: 10, keywords: [] }] })}><Plus className="size-3.5" aria-hidden="true" /> Add criterion</Button>}
+      <Card className="p-4">
+        <div className="flex h-3 w-full overflow-hidden rounded-full bg-zinc-100" role="img" aria-label="Score weights">
+          {scored.map((d, i) => <div key={d.key} style={{ width: `${d.weight}%`, opacity: 1 - i * 0.1 }} className="bg-[#4f46e5]" title={`${d.label} ${d.weight}%`} />)}
         </div>
-        {data.custom.length === 0 && <p className="text-sm text-zinc-500">None. Add something the standard factors do not cover, e.g. &quot;On-call experience&quot; with keywords on-call, pager.</p>}
-        {data.custom.map((c, i) => (
-          <div key={i} className="grid gap-2 rounded-lg border border-zinc-200 p-3 sm:grid-cols-[1fr_90px_auto]">
-            <input className={inputClass} placeholder="Name" value={c.name} disabled={!canEdit} onChange={(e) => setData({ ...data, custom: data.custom.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} aria-label="Criterion name" />
-            <input className={inputClass} inputMode="numeric" value={c.weight} disabled={!canEdit} onChange={(e) => setData({ ...data, custom: data.custom.map((x, j) => (j === i ? { ...x, weight: Math.min(100, Number(e.target.value) || 0) } : x)) })} aria-label="Criterion weight" />
-            {canEdit && <Button size="sm" variant="danger" onClick={() => setData({ ...data, custom: data.custom.filter((_, j) => j !== i) })} aria-label="Remove criterion"><Trash2 className="size-3.5" aria-hidden="true" /></Button>}
-            <div className="sm:col-span-3"><ChipInput label="Evidence keywords" values={c.keywords} onChange={(v) => setData({ ...data, custom: data.custom.map((x, j) => (j === i ? { ...x, keywords: v } : x)) })} placeholder="Add keyword" /></div>
-          </div>
-        ))}
+        <p className="mt-2 text-xs text-zinc-500">Total {scored.reduce((s, d) => s + d.weight, 0)}%. If the job gives a factor nothing to compare (for example no certification is asked for), that factor is left out and the others are scaled to fill the score.</p>
       </Card>
+
+      <ul className="space-y-3">
+        {data.dimensions.map((d) => (
+          <li key={d.key}>
+            <Card className="space-y-2 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-zinc-950">{d.label}</h3>
+                {d.enabled ? <Badge tone="indigo">{d.weight}% of score · fixed</Badge> : <Badge>Flag only · not scored</Badge>}
+              </div>
+              <p className="text-xs text-zinc-500">{HELP[d.key]}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {d.key === "skills" && (<>
+                  <ChipInput label="Must-have skills" values={list(d.config.mustHave)} onChange={(v) => setCfg("skills", { mustHave: v })} placeholder="Add skill" />
+                  <ChipInput label="Nice-to-have skills" values={list(d.config.nice)} onChange={(v) => setCfg("skills", { nice: v })} placeholder="Add skill" />
+                </>)}
+                {d.key === "experience" && (<>
+                  <Num label="Minimum years" value={numVal(cfg("experience").minYears)} onChange={(s) => setCfg("experience", { minYears: num(s) })} />
+                  <Num label="Maximum years" value={numVal(cfg("experience").maxYears)} onChange={(s) => setCfg("experience", { maxYears: num(s) })} />
+                  <ChipInput label="Target job titles" values={list(d.config.targetTitles)} onChange={(v) => setCfg("experience", { targetTitles: v })} placeholder="Add title" />
+                  <ChipInput label="Industries / domains (optional)" values={list(d.config.industries)} onChange={(v) => setCfg("experience", { industries: v })} placeholder="Add industry" />
+                </>)}
+                {d.key === "responsibilities" && <div className="sm:col-span-2"><ChipInput label="Responsibilities of the role" values={list(d.config.responsibilities)} onChange={(v) => setCfg("responsibilities", { responsibilities: v })} placeholder="Add a responsibility" /></div>}
+                {d.key === "education" && (<>
+                  <ChipInput label="Accepted education" values={list(d.config.required)} onChange={(v) => setCfg("education", { required: v })} placeholder="e.g. B.Tech" />
+                  <ChipInput label="Certifications" values={list(d.config.certifications)} onChange={(v) => setCfg("education", { certifications: v })} placeholder="e.g. PMP" />
+                </>)}
+                {d.key === "tools" && <div className="sm:col-span-2"><ChipInput label="Tools, technologies and platforms" values={list(d.config.tools)} onChange={(v) => setCfg("tools", { tools: v })} placeholder="Add tool" /></div>}
+                {d.key === "softskills" && <div className="sm:col-span-2"><ChipInput label="Soft skills the job asks for" values={list(d.config.softSkills)} onChange={(v) => setCfg("softskills", { softSkills: v })} placeholder="leadership, communication, stakeholder management, collaboration" /></div>}
+                {d.key === "compensation" && (<>
+                  <Num label="Budget minimum (LPA)" value={numVal(cfg("compensation").minLpa)} onChange={(s) => setCfg("compensation", { minLpa: num(s) })} />
+                  <Num label="Budget maximum (LPA)" value={numVal(cfg("compensation").maxLpa)} onChange={(s) => setCfg("compensation", { maxLpa: num(s) })} />
+                </>)}
+                {d.key === "availability" && <Num label="Maximum notice period (days)" value={numVal(cfg("availability").maxNoticeDays)} onChange={(s) => setCfg("availability", { maxNoticeDays: num(s) })} />}
+                {d.key === "location" && (<>
+                  <LocationAutocomplete label="Locations" values={list(d.config.locations)} onChange={(v) => setCfg("location", { locations: v })} placeholder="Add city" />
+                  <label className="flex items-center gap-2 self-end text-sm text-zinc-700"><input type="checkbox" className="accent-[#4f46e5]" disabled={!canEdit} checked={Boolean(d.config.remote)} onChange={(e) => setCfg("location", { remote: e.target.checked })} /> Remote work is allowed</label>
+                </>)}
+              </div>
+            </Card>
+          </li>
+        ))}
+      </ul>
 
       {canEdit && (
         <Card className="space-y-3 p-4">

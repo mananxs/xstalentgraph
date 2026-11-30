@@ -3,7 +3,7 @@ import { DIMENSION_LABEL, type CustomCriterion, type DimensionKey, type RubricDa
 import type { Tier } from "./stages";
 
 /**
- * Standard evaluation engine of XS-Hunt: seven weighted dimensions plus optional custom criteria.
+ * Standard evaluation engine of XS-Hunt: seven FIXED-weight dimensions (see rubric.ts) plus three unscored fit flags.
  *
  * Missing information is NOT a failure. Every dimension is classified as
  *   confirmed  - the profile gives real evidence and it fits,
@@ -53,6 +53,8 @@ export interface EvaluationResult {
   mustHaveCoverage: number;
 }
 
+/** What the soft-skills factor scores when the profile gives no sign either way. */
+export const NEUTRAL_SOFT = 50;
 export const STRONG_AT = 75;
 export const POTENTIAL_AT = 55;
 /** Below this share of the rubric backed by evidence the tier is "needs more info"; below PROVISIONAL_BELOW it is "provisional". */
@@ -94,6 +96,25 @@ function titleRelevance(roleText: string, titles: string[]): number | null {
   return clamp(best * 100);
 }
 
+/** What a profile says when the person has led, communicated or worked with others. Wording, not keywords on a list. */
+export const SOFT_CUES: Record<string, RegExp> = {
+  leadership: /\b(led|leading|leads|team lead|head of|headed|managed (?:a )?team|managing (?:a )?team|mentor\w*|coach\w*|supervis\w+|directed|people manager|line manager|ownership of|owned the)\b/i,
+  communication: /\b(communicat\w+|presented|presentations?|presenting|workshops?|trained|training sessions?|public speaking|speaker|negotiat\w+|documentation|published|articles?|webinar|demo(?:ed|nstrated)? to)\b/i,
+  "stakeholder management": /\b(stakeholders?|client[- ]facing|customer[- ]facing|clients?|business partners?|executives?|senior management|account management|requirements gathering)\b/i,
+  collaboration: /\b(collaborat\w+|cross[- ]functional|partnered|coordinated|worked closely|worked with (?:the )?(?:business|teams?|product|design)|team of \d+|agile|scrum)\b/i,
+};
+
+const DUTY_STOP = new Set(["will", "should", "must", "with", "and", "the", "for", "from", "that", "this", "your", "our", "their", "into", "using", "across", "within", "also", "such", "based", "other", "work", "working", "team", "teams", "role", "ensure", "support", "responsible", "including"]);
+
+/** Is this responsibility reflected in the text? Its meaningful words (matched by their first five letters, so "migrating" fits "migration") must mostly be there. */
+function dutyShown(hay: string, duty: string): boolean {
+  const words = [...new Set(duty.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length >= 4 && !DUTY_STOP.has(w)))];
+  if (words.length === 0) return false;
+  const h = hay.toLowerCase();
+  const hit = words.filter((w) => h.includes(w.slice(0, Math.min(5, w.length)))).length;
+  return hit / words.length >= (words.length <= 2 ? 1 : 0.6);
+}
+
 export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: CandidateFacts): EvaluationResult {
   const get = (key: DimensionKey): RubricDimension => rubric.dimensions.find((d) => d.key === key) ?? { key, label: DIMENSION_LABEL[key], weight: 0, enabled: false, config: {} };
   const text = facts.text;
@@ -128,10 +149,11 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
       heur.matchedSkills.slice(0, 8));
   }
 
-  // 2. Relevant work experience: years against the requirement AND how relevant the roles are to this job.
+  // 2. Relevant experience & domain expertise: years against the requirement, how relevant the past roles are, and the industry / domain.
   const ex = get("experience");
   const minY = ex.config.minYears ?? null;
   const titles = (ex.config.targetTitles ?? []).filter(Boolean);
+  const inds = (ex.config.industries ?? []).filter(Boolean);
   const yearsScore = minY === null || facts.expYears === null ? null : (() => {
     const ratio = facts.expYears / minY;
     const over = ex.config.maxYears && facts.expYears > ex.config.maxYears ? Math.max(70, 100 - (facts.expYears - ex.config.maxYears) * 5) : 100;
@@ -139,12 +161,36 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
   })();
   const roleText = [headline, facts.role].filter(Boolean).join(" ");
   const roleScore = titleRelevance(roleText, titles);
-  if (minY === null && titles.length === 0) dims.experience = dimension(ex, null, "skipped", "The rubric sets no experience requirement.");
-  else if (yearsScore === null && roleScore === null) dims.experience = dimension(ex, null, "missing", "Years of experience and current role are not stated.");
+  // With no industry listed the rule engine reads the job's own domain; its answer is exactly 50 when the job names none, which means "no information", not "average".
+  const domainScore: number | null = !hasText && !headline ? null : inds.length > 0 ? clamp((100 * inds.filter((i) => hasWord(hay, i)).length) / inds.length) : heur.breakdown.industry === 50 ? null : clamp(heur.breakdown.industry);
+  if (minY === null && titles.length === 0 && inds.length === 0) dims.experience = dimension(ex, null, "skipped", "The job sets no experience requirement.");
+  else if (yearsScore === null && roleScore === null && domainScore === null) dims.experience = dimension(ex, null, "missing", "Years of experience, current role and domain are not stated.");
   else {
-    const score = yearsScore !== null && roleScore !== null ? clamp(0.6 * yearsScore + 0.4 * roleScore) : (yearsScore ?? roleScore)!;
-    const parts = [yearsScore !== null ? `${facts.expYears} years against ${minY}+ required` : "years not stated", roleScore !== null ? `current role (${headline || facts.role || "n/a"}) is ${roleScore >= 70 ? "close to" : roleScore >= 40 ? "partly related to" : "not related to"} ${titles[0] ?? "the target role"}` : "role not stated"];
-    dims.experience = dimension(ex, score, score >= 60 ? "confirmed" : "mismatch", `${parts[0]}; ${parts[1]}.`, [facts.expYears !== null ? `${facts.expYears} years` : "", headline].filter(Boolean));
+    // Years 40 %, role relevance 30 %, domain 30 %: only the parts the profile can speak to are averaged.
+    const parts: Array<[number, number]> = [];
+    if (yearsScore !== null) parts.push([0.4, yearsScore]);
+    if (roleScore !== null) parts.push([0.3, roleScore]);
+    if (domainScore !== null) parts.push([0.3, domainScore]);
+    const wsum = parts.reduce((a, [w]) => a + w, 0);
+    const score = clamp(parts.reduce((a, [w, v]) => a + w * v, 0) / wsum);
+    const note = [
+      yearsScore !== null ? `${facts.expYears} years against ${minY}+ required` : "years not stated",
+      roleScore !== null ? `current role (${headline || facts.role || "n/a"}) is ${roleScore >= 70 ? "close to" : roleScore >= 40 ? "partly related to" : "not related to"} ${titles[0] ?? "the target role"}` : "role not stated",
+      domainScore !== null ? (inds.length ? (domainScore > 0 ? `shows ${inds.filter((i) => hasWord(hay, i)).join(", ")} experience` : `no sign of ${inds.join(", ")}`) : domainScore >= 40 ? "background fits the job's industry" : "little sign of the job's industry") : "domain not shown",
+    ].join("; ");
+    dims.experience = dimension(ex, score, score >= 60 ? "confirmed" : "mismatch", `${note}.`, [facts.expYears !== null ? `${facts.expYears} years` : "", headline, ...inds.filter((i) => hasWord(hay, i))].filter(Boolean));
+  }
+
+  // 2b. Role & responsibility alignment: how much of what this role is responsible for the candidate has already done.
+  const rs = get("responsibilities");
+  const duties = (rs.config.responsibilities ?? []).filter(Boolean);
+  if (duties.length === 0) dims.responsibilities = dimension(rs, null, "skipped", "The job lists no responsibilities to compare.");
+  else if (!hasText) dims.responsibilities = dimension(rs, null, "missing", "The profile does not describe what the person did day to day (open the full profile or CV).");
+  else {
+    const done = duties.filter((d) => dutyShown(hay, d));
+    const cover = done.length / duties.length;
+    const score = clamp(100 * (roleScore !== null ? 0.75 * cover + 0.25 * (roleScore / 100) : cover));
+    dims.responsibilities = dimension(rs, score, score >= 50 ? "confirmed" : "mismatch", `${done.length} of ${duties.length} of the role's responsibilities are reflected in the profile${roleScore !== null && roleScore >= 70 ? "; the current role is close to this one" : ""}.`, done.slice(0, 3).map((d) => d.slice(0, 110)));
   }
 
   // 3. Project relevance: projects and achievements described, and how many of them touch this job's skills.
@@ -161,20 +207,32 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
       `${lines.length} project / achievement line${lines.length === 1 ? "" : "s"}${relevant !== null ? `, ${Math.round(relevant * 100)}% touch the job's skills` : ""}${impact >= 0.5 ? ", with measurable results" : ""}.`, lines.slice(0, 2).map((l) => l.slice(0, 120)));
   }
 
-  // 4. Required qualifications / education
+  // 4. Education & certifications: the degree the job asks for and the certifications it names. Only what the job asks for is judged.
   const ed = get("education");
   const req = ed.config.required ?? [];
-  if (req.length === 0) dims.education = dimension(ed, null, "skipped", "The rubric requires no specific education.");
-  else if (!facts.education) dims.education = dimension(ed, null, "missing", "Education is not shown.");
+  const certs = ed.config.certifications ?? [];
+  if (req.length === 0 && certs.length === 0) dims.education = dimension(ed, null, "skipped", "The job requires no specific education or certification.");
   else {
-    const ok = req.some((r) => low(facts.education).includes(low(r).replace(/\./g, "")) || low(facts.education).replace(/\./g, "").includes(low(r).replace(/\./g, "")));
-    dims.education = dimension(ed, ok ? 100 : 30, ok ? "confirmed" : "mismatch", ok ? `Education matches ${req.join(" / ")}.` : `Education (${facts.education.slice(0, 80)}) does not show ${req.join(" / ")}.`, [facts.education.slice(0, 100)]);
+    const eduOk = req.length === 0 ? null : !facts.education ? undefined : req.some((r) => low(facts.education).includes(low(r).replace(/\./g, "")) || low(facts.education).replace(/\./g, "").includes(low(r).replace(/\./g, "")));
+    const certHit = certs.filter((c) => hasWord(hay, c));
+    const certScore = certs.length === 0 ? null : hasText ? clamp((100 * certHit.length) / certs.length) : null;
+    const eduScore = eduOk === null || eduOk === undefined ? null : eduOk ? 100 : 30;
+    const have = [eduScore, certScore].filter((v): v is number => v !== null);
+    if (have.length === 0) dims.education = dimension(ed, null, "missing", req.length ? "Education is not shown." : "Certifications are not shown.");
+    else {
+      const score = clamp(have.reduce((a, b) => a + b, 0) / have.length);
+      const bits = [
+        eduScore !== null ? (eduOk ? `education matches ${req.join(" / ")}` : `education (${(facts.education ?? "").slice(0, 60)}) does not show ${req.join(" / ")}`) : req.length ? "education not shown" : "",
+        certs.length ? (certHit.length ? `certifications: ${certHit.join(", ")}` : `no sign of ${certs.slice(0, 3).join(", ")}`) : "",
+      ].filter(Boolean).join("; ");
+      dims.education = dimension(ed, score, score >= 60 ? "confirmed" : "mismatch", `${bits.charAt(0).toUpperCase()}${bits.slice(1)}.`, [facts.education?.slice(0, 100) ?? "", ...certHit].filter(Boolean));
+    }
   }
 
-  // 5. Tools, technologies & frameworks
+  // 5. Tools, technologies & platforms
   const tl = get("tools");
   const tools = tl.config.tools ?? [];
-  if (tools.length === 0) dims.tools = dimension(tl, null, "skipped", "The rubric lists no extra tools or frameworks.");
+  if (tools.length === 0) dims.tools = dimension(tl, null, "skipped", "The job lists no extra tools or platforms.");
   else if (!hasText) dims.tools = dimension(tl, null, "missing", "The profile shows no tools yet.");
   else {
     const cov = coverage(tools) ?? 0;
@@ -182,26 +240,21 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     dims.tools = dimension(tl, clamp(cov * 100), cov >= 0.5 ? "confirmed" : "mismatch", hit.length ? `Shows ${hit.slice(0, 6).join(", ")}${hit.length < tools.length ? `; not shown: ${tools.filter((t) => !hit.includes(t)).slice(0, 4).join(", ")}` : ""}.` : `None of ${tools.slice(0, 4).join(", ")} shown.`, hit.slice(0, 8));
   }
 
-  // 6. Keywords & ATS compatibility
-  const kw = get("keywords");
-  const kws = kw.config.keywords ?? [];
-  if (kws.length === 0) dims.keywords = dimension(kw, null, "skipped", "No keywords are set.");
-  else if (!hasText) dims.keywords = dimension(kw, null, "missing", "The profile has too little text to check keywords.");
+  // 7. Communication, leadership & soft skills. A profile can only hint at these, so they are read from what the person DID (led a team,
+  // presented to clients, worked across functions); with no such sign the factor is "missing" and is counted as neutral, not as zero (see finish).
+  const so = get("softskills");
+  const wanted4 = (so.config.softSkills ?? []).filter((x) => SOFT_CUES[x]);
+  const asked = wanted4.length > 0 ? wanted4 : Object.keys(SOFT_CUES);
+  if (!hasText) dims.softskills = dimension(so, null, "missing", "Soft skills cannot be read from this profile yet.");
   else {
-    const cov = coverage(kws) ?? 0;
-    dims.keywords = dimension(kw, clamp(cov * 100), cov >= 0.4 ? "confirmed" : "mismatch", `${Math.round(cov * kws.length)} of ${kws.length} job keywords appear in the profile.`, kws.filter((k) => textHasSkill(hay, k)).slice(0, 8));
-  }
-
-  // 7. Domain / industry knowledge
-  const dm = get("domain");
-  const inds = dm.config.industries ?? [];
-  if (!hasText && !headline) dims.domain = dimension(dm, null, "missing", "Too little information to judge domain experience.");
-  else if (inds.length > 0) {
-    const cov = inds.filter((i) => hasWord(hay, i)).length / inds.length;
-    dims.domain = dimension(dm, clamp(cov * 100), cov >= 0.5 ? "confirmed" : "mismatch", cov > 0 ? `Shows ${inds.filter((i) => hasWord(hay, i)).join(", ")} experience.` : `No sign of ${inds.join(", ")}.`, inds.filter((i) => hasWord(hay, i)));
-  } else {
-    const score = clamp(heur.breakdown.industry);
-    dims.domain = dimension(dm, score, score >= 40 ? "confirmed" : "mismatch", score >= 40 ? "Background fits the job's industry." : "Little sign of this job's industry or domain.", []);
+    const shown = asked.filter((k) => SOFT_CUES[k]!.test(hay));
+    const allShown = Object.keys(SOFT_CUES).filter((k) => SOFT_CUES[k]!.test(hay));
+    if (allShown.length === 0) dims.softskills = dimension(so, null, "missing", "Nothing in the profile shows communication or leadership: count it as neutral and check it in the interview.");
+    else {
+      // The job asked for some: judge those. The job asked for none: any sign is a good sign, and three signs is full marks.
+      const score = wanted4.length > 0 ? clamp(30 + (70 * shown.length) / wanted4.length) : clamp(40 + 30 * allShown.length);
+      dims.softskills = dimension(so, score, score >= 50 ? "confirmed" : "mismatch", `Signs of ${(wanted4.length > 0 ? shown : allShown).join(", ") || "none of what the job asks for"}${wanted4.length > 0 && shown.length < wanted4.length ? `; not shown: ${wanted4.filter((k) => !shown.includes(k)).join(", ")}` : ""}.`, []);
+    }
   }
 
   // Optional fit flags (weight 0 unless the recruiter gives them one): compensation, notice period, location.
@@ -263,7 +316,11 @@ export function finish(dims: Record<string, DimensionResult>, rubric: RubricData
   const known = active.filter((d) => d.score !== null);
   const knownWeight = known.reduce((s, d) => s + d.weight, 0);
   const totalWeight = active.reduce((s, d) => s + d.weight, 0);
-  let total = totalWeight > 0 ? known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) / totalWeight : 0;
+  // Soft skills are the one factor a profile can rarely show. With no sign either way it counts as NEUTRAL (half marks), not as zero, and not as
+  // evidence: it adds to the score but not to the evidence coverage, so it can neither sink nor lift a candidate by more than a couple of points.
+  const soft = dims.softskills;
+  const neutralWeight = soft && soft.score === null && soft.status === "missing" && soft.weight > 0 ? soft.weight : 0;
+  let total = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
   // Quality gate: without half of the must-have skills a candidate cannot look strong.
   if (info.mustCount > 0 && info.mustHaveCoverage < 0.5 && dims.skills?.status !== "missing") total = Math.min(total, info.mustHaveCoverage === 0 ? 45 : 70);
   total = clamp(total);
@@ -283,7 +340,7 @@ export function finish(dims: Record<string, DimensionResult>, rubric: RubricData
     dimensions: dims,
     strengths: entries.filter(([, d]) => d.status === "confirmed" && (d.score ?? 0) >= 75 && d.weight > 0).map(([k, d]) => `${label(k)}: ${d.note}`).slice(0, 5),
     concerns: entries.filter(([, d]) => d.status === "mismatch").map(([k, d]) => `${label(k)}: ${d.note}${flag(d)}`).slice(0, 5),
-    missingInfo: entries.filter(([, d]) => d.status === "missing" && d.weight > 0).map(([k]) => label(k)),
+    missingInfo: entries.filter(([k, d]) => d.status === "missing" && d.weight > 0 && k !== "softskills").map(([k]) => label(k)),
     matchedSkills: info.matchedSkills,
     missingSkills: info.missingSkills,
     mustHaveCoverage: info.mustHaveCoverage,
