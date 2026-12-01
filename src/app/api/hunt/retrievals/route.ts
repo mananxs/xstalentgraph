@@ -4,6 +4,7 @@ import { ApiError } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { requireRecruiter, requireWriter } from "@/server/auth";
+import { naukriNotReadyMessage } from "@/server/hunt/naukriReadiness";
 import { huntRoute } from "@/server/hunt/route";
 import { connectionView, createTask, jobPayload, queueCommand, taskEvent } from "@/server/hunt/tasks";
 import { findJobInOrganization } from "@/server/repositories/jobRepository";
@@ -29,7 +30,8 @@ export async function POST(request: Request): Promise<Response> {
     if (!job) throw new ApiError(404, "Job not found.");
     const conn = await connectionView(recruiter.id);
     if (!conn.connected) throw new ApiError(409, "The extension is not connected, so profiles cannot be retrieved.");
-    if (conn.naukri !== "signed_in") throw new ApiError(409, `Naukri is not ready (${conn.naukri.replace("_", " ")}). Sign in to Resdex first.`);
+    const notReady = naukriNotReadyMessage(conn.naukri);
+    if (notReady) throw new ApiError(409, notReady);
 
     const candidates = await prisma.candidate.findMany({
       where: { id: { in: input.candidateIds }, organizationId: recruiter.organizationId, sources: { has: "naukri" }, matchScores: { some: { jobId: job.id } } },

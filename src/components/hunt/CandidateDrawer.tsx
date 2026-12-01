@@ -20,7 +20,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
   const [busy, setBusy] = useState(false);
   const [when, setWhen] = useState("");
   const [remind, setRemind] = useState({ at: "", text: "" });
-  const [resumeState, setResumeState] = useState<"checking" | "pdf" | "text" | "none">("checking");
+  const [resumeState, setResumeState] = useState<"checking" | "pdf" | "text" | "profile" | "none" | "error">("checking");
   const [resumeText, setResumeText] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -33,15 +33,16 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
     setResumeState("checking");
     fetch(`/api/candidates/${candidateId}/resume`, { cache: "no-store" })
       .then(async (r) => {
-        if (!r.ok) return setResumeState("none");
+        if (r.status === 404) return setResumeState("none"); // only a 404 means nothing is stored; a failed request is not "no resume"
+        if (!r.ok) return setResumeState("error");
         if ((r.headers.get("content-type") ?? "").includes("pdf")) return setResumeState("pdf");
         if ((r.headers.get("content-type") ?? "").startsWith("text/")) {
           setResumeText(await r.text());
-          return setResumeState("text");
+          return setResumeState(r.headers.get("x-resume-source") === "profile-text" ? "profile" : "text");
         }
         setResumeState("pdf"); // other documents: offered as a download
       })
-      .catch(() => setResumeState("none"));
+      .catch(() => setResumeState("error"));
   }, [tab, candidateId]);
 
   useEffect(() => {
@@ -135,9 +136,18 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
               )}
               {resumeState === "text" && (
                 <div className="space-y-2">
-                  <Notice tone="amber">Only the profile/CV text was captured, not the original file.</Notice>
+                  <Notice tone="amber">Only the CV text was captured, not the original file.</Notice>
                   <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
                 </div>
+              )}
+              {resumeState === "profile" && (
+                <div className="space-y-2">
+                  <Notice tone="amber">The Naukri profile was retrieved and saved, but no CV file or CV text reached XS-Hunt. The text below is the profile, not the resume.</Notice>
+                  <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
+                </div>
+              )}
+              {resumeState === "error" && (
+                <Notice tone="amber">The resume could not be loaded just now (the request failed). This does not mean none is saved: reload and try again. Nothing was requested from Naukri.</Notice>
               )}
               {resumeState === "none" && (
                 <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-zinc-300 px-6 py-12 text-center">

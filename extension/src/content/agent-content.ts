@@ -5,6 +5,7 @@
  *
  * Everything that must survive a page reload / worker restart lives in chrome.storage.local under "agent.run".
  */
+import { decideSession, isChallengeVisible, type SessionState } from "../shared/session";
 import type { AgentRun as Run, AgentRunState, FieldStatus, FieldVerdict, SearchFill } from "../shared/types";
 import { cardLink, cleanText, findCards, hashStr } from "./cards";
 import { describe, formFields, PILL_HOST_ATTR } from "./formFields";
@@ -23,16 +24,32 @@ const norm = (s: string) => s.toLowerCase().replace(/["'()\s]+/g, "");
 
 /* ───────────────────────────── session state (what the page SHOWS) ───────────────────────────── */
 
-export type SessionState = "signed_in" | "signed_out" | "captcha" | "expired" | "unknown";
+export { decideSession, type SessionState };
 
-/** Pure decision from page facts, so it can be tested without a browser. */
-export function decideSession(f: { url: string; text: string; hasPassword: boolean; hasCaptchaFrame: boolean; hasSearchUi: boolean; cardCount: number }): SessionState {
-  const text = f.text.toLowerCase();
-  if (f.hasCaptchaFrame || /captcha|verify (that )?you are (a )?human|unusual traffic|are you a robot/.test(text)) return "captcha";
-  if (/session (has )?expired|logged out|log ?ged in (from|on) another|please login again|your session/.test(text)) return "expired";
-  if (/\/(login|sign-?in|authenticate)\b/i.test(new URL(f.url, "https://resdex.naukri.com").pathname) || (f.hasPassword && !f.hasSearchUi && f.cardCount === 0)) return "signed_out";
-  if (f.hasSearchUi || f.cardCount > 0) return "signed_in";
-  return "unknown";
+/** A captcha / security-check widget the recruiter can actually see. Google's invisible reCAPTCHA badge, hidden containers and off-screen frames are not one. */
+function challengeShown(): boolean {
+  const vp = { width: window.innerWidth, height: window.innerHeight };
+  const els = document.querySelectorAll<HTMLElement>('iframe[src*="captcha" i],iframe[title*="captcha" i],[class*="captcha" i]');
+  for (const el of els) {
+    if (el.closest(`[${PILL_HOST_ATTR}]`)) continue;
+    const st = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    // a plain container only counts when it holds something to solve
+    const holdsWidget = el instanceof HTMLIFrameElement || !!el.querySelector("iframe,img,canvas,input");
+    if (!holdsWidget) continue;
+    const hiddenAncestor = !!el.closest('[hidden],[aria-hidden="true"]');
+    if (hiddenAncestor) continue;
+    if (isChallengeVisible({ src: el instanceof HTMLIFrameElement ? el.src : "", label: `${el.className?.toString() ?? ""} ${el.title ?? ""}`, insideBadge: !!el.closest(".grecaptcha-badge"), display: st.display, visibility: st.visibility, opacity: Number(st.opacity), rect: { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }, viewport: vp })) return true;
+  }
+  return false;
+}
+
+/** Visible text of open dialogs only: a security check that pops up over a working page. */
+function dialogTextNow(): string {
+  return [...document.querySelectorAll<HTMLElement>('[role="dialog"],[role="alertdialog"],[aria-modal="true"]')]
+    .filter((d) => !d.closest(`[${PILL_HOST_ATTR}]`) && d.getBoundingClientRect().width > 0)
+    .map((d) => (d.innerText ?? "").slice(0, 1500))
+    .join("\n");
 }
 
 export function detectSession(): SessionState {
@@ -41,8 +58,9 @@ export function detectSession(): SessionState {
   return decideSession({
     url: location.href,
     text: document.body?.innerText?.slice(0, 4000) ?? "",
+    dialogText: dialogTextNow(),
     hasPassword: inputs.some((i) => i.type === "password"),
-    hasCaptchaFrame: !!document.querySelector('iframe[src*="captcha" i],iframe[src*="recaptcha" i],[class*="captcha" i]'),
+    hasCaptchaFrame: challengeShown(),
     hasSearchUi,
     cardCount: findCards().length,
   });

@@ -1,5 +1,6 @@
 import { attemptsFor, candidateParams, flattenToText, hasCandidateParams, htmlToText, humanDelay, listingToCards, type GwAttempt, type GwIds } from "../shared/gateway";
 import { DEFAULT_SETTINGS, K, type ActiveJob, type AgentRun, type AgentRunState, type Config, type FieldVerdict, type JobSummary, type ProfileSnapshot, type SearchFill, type Settings } from "../shared/types";
+import { freshLinkFor, LINK_EXPIRED_REASON, linkProblem, looksLikeNaukriError, safeReturnUrl } from "../shared/naukriPage";
 import { toActive } from "../sidepanel/searchParams";
 
 /**
@@ -162,15 +163,32 @@ export function createAgent(deps: AgentDeps) {
       return ask<T>(tabId, msg, true);
     }
   }
+  async function readSession(tabId: number): Promise<string> {
+    try {
+      const r = await ask<{ ok?: boolean; session?: string }>(tabId, { type: "AGENT_SESSION" });
+      return r?.session && r.session !== "unknown" ? r.session : "unknown";
+    } catch {
+      return "unknown";
+    }
+  }
+  /**
+   * The Naukri state the platform is told. The remembered tab is read first; when it is not signed in (an old background tab, a tab
+   * left on an error page) any other open Resdex tab that IS signed in wins and becomes the controlled tab, so an active, working
+   * Resdex tab is never reported as "not ready" because of a stale one.
+   */
   async function sessionNow(): Promise<{ state: string; tabId: number | null }> {
     const tabId = await findTab();
     if (!tabId) return { state: "no_tab", tabId: null };
-    try {
-      const r = await ask<{ ok?: boolean; session?: string }>(tabId, { type: "AGENT_SESSION" });
-      return { state: r?.session && r.session !== "unknown" ? r.session : "unknown", tabId };
-    } catch {
-      return { state: "unknown", tabId };
+    const state = await readSession(tabId);
+    if (state === "signed_in") return { state, tabId };
+    const others = (await resdexTabs()).filter((t) => t.id && t.id !== tabId).sort((x, y) => Number(!!y.active) - Number(!!x.active));
+    for (const t of others) {
+      if ((await readSession(t.id!)) === "signed_in") {
+        await set(AGENT.tab, t.id);
+        return { state: "signed_in", tabId: t.id! };
+      }
     }
+    return { state, tabId };
   }
 
   /* ───────────── outbox: never lose a captured page ───────────── */
@@ -285,7 +303,8 @@ export function createAgent(deps: AgentDeps) {
     if (!st || st.commandId !== cmd.id) {
       const tabId0 = await ensureTab();
       const tab = await c.tabs.get(tabId0).catch(() => null);
-      st = { commandId: cmd.id, jobId, items: (p.requests as RetrievalItem[]) ?? [], index: 0, results: [], returnUrl: tab?.url ?? null };
+      st = { commandId: cmd.id, jobId, items: (p.requests as RetrievalItem[]) ?? [], index: 0, results: [], returnUrl: safeReturnUrl(tab?.url, RESDEX) };
+      await refreshLinks(tabId0, st.items); // while the results page is still on screen: its cards carry current links
       await set(AGENT.retrieval, st);
     }
     await adoptJob(p);
@@ -294,7 +313,7 @@ export function createAgent(deps: AgentDeps) {
       const item = st.items[st.index]!;
       let outcome: RetrievalState["results"][number];
       try {
-        outcome = await retrieveOne(tabId, jobId, item);
+        outcome = (await retrieveOne(tabId, jobId, item)).outcome;
       } catch (e) {
         outcome = { requestId: item.id, status: "failed", reason: (e as Error).message };
       }
@@ -311,29 +330,77 @@ export function createAgent(deps: AgentDeps) {
     return { status: "done", items: st.results };
   }
 
-  async function retrieveOne(tabId: number, jobId: string, item: RetrievalItem): Promise<RetrievalState["results"][number]> {
-    if (!item.profileUrl || !/^https:\/\/([\w-]+\.)*naukri\.com\//i.test(item.profileUrl)) return { requestId: item.id, status: "unavailable", reason: "No usable Naukri profile link for this candidate." };
+  /** The links the candidate cards on the Resdex page show right now (read-only). Stored links carry search-scoped parameters that expire. */
+  async function currentCards(tabId: number): Promise<Array<{ rawText: string; profileUrl: string | null }>> {
+    const r = await ask<{ cards?: Array<{ rawText: string; profileUrl: string | null }> }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
+    return Array.isArray(r?.cards) ? r!.cards! : [];
+  }
+  async function refreshLinks(tabId: number, items: Array<{ name: string | null; profileUrl: string | null }>) {
+    const cards = await currentCards(tabId);
+    if (!cards.length) return;
+    for (const it of items) {
+      const fresh = freshLinkFor(it.name, cards);
+      if (fresh) it.profileUrl = fresh;
+    }
+  }
+
+  /** `opened` = the full profile really opened in the recruiter's session (a Naukri credit may have been used), whatever happened afterwards. */
+  async function retrieveOne(tabId: number, jobId: string, item: RetrievalItem): Promise<{ outcome: RetrievalState["results"][number]; opened: boolean }> {
+    const res = (status: "done" | "partial" | "failed" | "unavailable", reason?: string, opened = false) => ({ outcome: { requestId: item.id, status, ...(reason ? { reason } : {}) }, opened });
+    if (!item.profileUrl || !/^https:\/\/([\w-]+\.)*naukri\.com\//i.test(item.profileUrl)) return res("unavailable", "No usable Naukri profile link for this candidate.");
+    const expired = async () => linkProblem((await c.tabs.get(tabId).catch(() => null))?.url) !== null;
     await c.tabs.update(tabId, { url: item.profileUrl });
     await sleep(800);
     await waitComplete(tabId);
+    if (await expired()) return res("unavailable", LINK_EXPIRED_REASON);
     await sleep(2500);
+    if (await expired()) return res("unavailable", LINK_EXPIRED_REASON); // Naukri can redirect after the page has loaded
     const s = await ask<{ session?: string }>(tabId, { type: "AGENT_SESSION" }).catch(() => ({ session: "unknown" }));
-    if (s.session && s.session !== "signed_in" && s.session !== "unknown") return { requestId: item.id, status: "failed", reason: `Naukri session problem (${s.session.replace("_", " ")}); stopped.` };
+    if (s.session && s.session !== "signed_in" && s.session !== "unknown") return res("failed", `Naukri session problem (${s.session.replace("_", " ")}); stopped.`);
     const prof = await ask<ProfileSnapshot>(tabId, { type: "READ_PROFILE" }).catch(() => null);
-    if (!prof?.open) return { requestId: item.id, status: "unavailable", reason: "Naukri did not show the full profile. It may need a view credit, or the link has expired. Nothing was spent by XS-Hunt." };
+    if (!prof?.open) return res("unavailable", "Naukri did not show the full profile. It may need a view credit, or the link has expired. Nothing was spent by XS-Hunt.");
 
-    const { audit } = await api<{ audit: Json }>("/score-profile", { jobId, rawText: prof.rawText, profileUrl: prof.url });
-    const saved = await api<{ candidate: { id: string } }>("/import-candidate", { jobId, profileUrl: prof.url, rawText: prof.rawText, audit });
-    const link = prof.cvLinks[0];
-    if (!link) return { requestId: item.id, status: "partial", reason: "Profile saved. No CV download link is visible on this profile." };
-    const got = await ask<{ ok: boolean; error?: string; name?: string; mime?: string; base64?: string }>(tabId, { type: "FETCH_CV", href: link.href }).catch(() => null);
-    if (!got?.ok || !got.base64) return { requestId: item.id, status: "partial", reason: `Profile saved. CV not retrieved: ${got?.error ?? "download failed"}.` };
+    // From here the profile is open. Whatever fails next is reported as it is: never "done", and never silently lost.
+    let importedId = item.candidateId;
+    try {
+      const { audit } = await api<{ audit: Json }>("/score-profile", { jobId, rawText: prof.rawText, profileUrl: prof.url });
+      const saved = await api<{ candidate: { id: string } }>("/import-candidate", { jobId, profileUrl: prof.url, rawText: prof.rawText, audit });
+      importedId = saved.candidate.id;
+    } catch (e) {
+      if (e instanceof Unauthorized) throw e;
+      const why = (e as Error).message.slice(0, 160);
+      const textSaved = await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText: prof.rawText }).then(() => true).catch(() => false);
+      return textSaved ? res("partial", `Profile opened and its text saved, but it could not be scored or filed: ${why}`, true) : res("failed", `Profile opened (a Naukri credit may have been used) but XS-Hunt could not save it: ${why}`, true);
+    }
+    if (!prof.cvLinks?.length) return res("partial", "Profile saved. No CV download link is visible on this profile.", true);
+    // The next link is tried only when the last one answered with something that is not a file (e.g. an HTML viewer page).
+    let got: { ok: boolean; error?: string; name?: string; mime?: string; base64?: string } | null = null;
+    let cvError = "download failed";
+    for (const link of prof.cvLinks.slice(0, 3)) {
+      const r = await ask<{ ok: boolean; error?: string; name?: string; mime?: string; base64?: string }>(tabId, { type: "FETCH_CV", href: link.href }).catch(() => null);
+      if (r?.ok && r.base64) {
+        got = r;
+        break;
+      }
+      cvError = r?.error ?? "download failed";
+      if (!/did not return/i.test(cvError)) break;
+    }
+    if (!got?.base64) return res("partial", `Profile saved. CV not retrieved: ${cvError}.`, true);
     const bytes = Uint8Array.from(atob(got.base64), (ch) => ch.charCodeAt(0));
-    const fd = new FormData();
-    fd.append("file", new File([bytes], got.name ?? "cv.pdf", { type: got.mime }));
-    fd.append("jobId", jobId); // the platform scores the CV against this job
-    await api(`/candidates/${saved.candidate.id}/resume`, undefined, fd);
-    return { requestId: item.id, status: "done" };
+    const form = (withJob: boolean) => {
+      const fd = new FormData();
+      fd.append("file", new File([bytes], got!.name ?? "cv.pdf", { type: got!.mime }));
+      if (withJob) fd.append("jobId", jobId); // the platform scores the CV against this job
+      return fd;
+    };
+    try {
+      // The CV goes to the candidate the recruiter selected. /import-candidate can answer with another row for the same person.
+      await api(`/candidates/${item.candidateId}/resume`, undefined, form(true));
+    } catch (e) {
+      return res("partial", `Profile saved. The CV was downloaded but not saved: ${(e as Error).message.slice(0, 160)}`, true);
+    }
+    if (importedId !== item.candidateId) await api(`/candidates/${importedId}/resume`, undefined, form(false)).catch(() => null);
+    return res("done", undefined, true);
   }
 
   /* ───────────── gateway calls (made inside the Resdex tab, with its own session) ───────────── */
@@ -378,7 +445,8 @@ export function createAgent(deps: AgentDeps) {
     const profile = await gwTry(tabId, "profile", attemptsFor("profile", ids, params, now()), "text");
     if (profile.problem) return { status: "failed", creditSpent: false, reason: `Naukri said: ${profile.problem}.`, stop: profile.problem };
     const body = profile.reply?.text ?? "";
-    if (!profile.reply || body.trim().length < 50) return null; // not accepted: nothing was opened, use the fallback
+    // Not accepted (too short, or an expired-link / login page that came back as 200): nothing was opened, use the fallback.
+    if (!profile.reply || body.trim().length < 50 || looksLikeNaukriError(body)) return null;
     // From here the profile was opened (a credit may be spent): whatever fails next, the outcome is at least "partial".
     let profileText: string;
     try {
@@ -388,23 +456,24 @@ export function createAgent(deps: AgentDeps) {
     }
     await sleep(700 + Math.random() * 900);
     const cv = await gwTry(tabId, "htmlcv", attemptsFor("htmlcv", ids, params, now()), "text");
-    const cvText = cv.reply?.text ? htmlToText(cv.reply.text) : "";
+    const cvText = cv.reply?.text && !looksLikeNaukriError(cv.reply.text) ? htmlToText(cv.reply.text) : "";
     const rawText = [item.name, profileText, cvText && `CV (HTML):\n${cvText}`].filter(Boolean).join("\n\n").slice(0, 55_000);
-    if (rawText.length >= 80) await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText }).catch(() => null);
-    if (cv.problem) return { status: "partial", creditSpent: true, reason: `Profile read. Naukri said: ${cv.problem}.`, stop: cv.problem };
+    const profileSaved = rawText.length >= 80 ? await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText }).then(() => true).catch(() => false) : false;
+    const lead = profileSaved ? "Profile read." : "Profile opened but its text was not saved.";
+    if (cv.problem) return { status: "partial", creditSpent: true, reason: `${lead} Naukri said: ${cv.problem}.`, stop: cv.problem };
     await sleep(700 + Math.random() * 900);
     const file = await gwTry(tabId, "resume", attemptsFor("resume", ids, params, now()).slice(0, 1), "base64");
-    if (file.problem) return { status: "partial", creditSpent: true, reason: `Profile read. Naukri said: ${file.problem}.`, stop: file.problem };
-    if (!file.reply?.base64) return { status: "partial", creditSpent: true, reason: "Profile read; the CV file was not returned." };
+    if (file.problem) return { status: "partial", creditSpent: true, reason: `${lead} Naukri said: ${file.problem}.`, stop: file.problem };
+    if (!file.reply?.base64) return { status: "partial", creditSpent: true, reason: `${lead} The CV file was not returned.` };
     try {
       const bytes = Uint8Array.from(atob(file.reply.base64), (ch) => ch.charCodeAt(0));
       const fd = new FormData();
       fd.append("file", new File([bytes], "cv", { type: file.reply.contentType.split(";")[0] || "application/pdf" }));
       fd.append("jobId", jobId);
       await api(`/candidates/${item.candidateId}/resume`, undefined, fd);
-      return { status: "done", creditSpent: true };
+      return profileSaved ? { status: "done", creditSpent: true } : { status: "partial", creditSpent: true, reason: `${lead} The CV file was saved.` };
     } catch (e) {
-      return { status: "partial", creditSpent: true, reason: `Profile read; the CV was not saved: ${(e as Error).message.slice(0, 160)}` };
+      return { status: "partial", creditSpent: true, reason: `${lead} The CV was not saved: ${(e as Error).message.slice(0, 160)}` };
     }
   }
 
@@ -412,17 +481,21 @@ export function createAgent(deps: AgentDeps) {
   async function openByPage(jobId: string, item: UnlockItem): Promise<UnlockOutcome> {
     const tabId = await ensureTab();
     const tab = await c.tabs.get(tabId).catch(() => null);
-    const back = tab?.url ?? null;
+    const back = safeReturnUrl(tab?.url, RESDEX);
     try {
-      const r = await retrieveOne(tabId, jobId, { id: item.unlockId, candidateId: item.candidateId, name: item.name, profileUrl: item.profileUrl });
+      const { outcome: r, opened } = await retrieveOne(tabId, jobId, { id: item.unlockId, candidateId: item.candidateId, name: item.name, profileUrl: item.profileUrl });
       const stop = r.reason && /session|captcha|signed/i.test(r.reason) ? ("session" as const) : undefined;
-      return { status: r.status, creditSpent: r.status === "done" || r.status === "partial", ...(r.reason ? { reason: r.reason } : {}), ...(stop ? { stop } : {}) };
+      return { status: r.status, creditSpent: opened || r.status === "done" || r.status === "partial", ...(r.reason ? { reason: r.reason } : {}), ...(stop ? { stop } : {}) };
     } finally {
-      if (back) await c.tabs.update(tabId, { url: back }).catch(() => null);
+      await c.tabs.update(tabId, { url: back }).catch(() => null);
     }
   }
 
-  async function openOne(jobId: string, item: UnlockItem): Promise<UnlockOutcome> {
+  async function openOne(jobId: string, queued: UnlockItem): Promise<UnlockOutcome> {
+    // The stored link may be from an earlier search and expired; prefer the one the candidate's card shows on the page right now.
+    let item = queued;
+    const fresh = freshLinkFor(queued.name, await currentCards(await ensureTab()).catch(() => []));
+    if (fresh) item = { ...queued, profileUrl: fresh };
     const direct = await openDirect(jobId, item).catch((e) => ({ status: "failed", creditSpent: false, reason: (e as Error).message.slice(0, 200) }) as UnlockOutcome);
     if (direct) return direct;
     return openByPage(jobId, item);
