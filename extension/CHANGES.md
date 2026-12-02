@@ -1,5 +1,15 @@
 # XS-Hunt extension 2.6.1
 
+* **Profile, CV and scores are saved separately.** The CV file is downloaded first and stored last; the profile is scored and filed in between. The scoring / filing calls (they run an AI judge) now wait up to 100 s instead of 30 s, which was the cause of "did not answer in 30 s". A failure of one part no longer hides the others: the result says which part is saved.
+
+* **CV behind the "Download Resume" button.** That button makes one Resdex gateway call (GET .../jsprofile/download/resume with AT, resId, uname, searchParamStr, sid; answers application/pdf; no confirm step). XS-Hunt now makes that same call itself, with the candidate ids the profile page used for its own requests (read from the page's own gateway calls), and saves the CV to the candidate the recruiter selected. The button is never clicked. An answer that is not a file is never saved; without the ids the result is `partial` with the reason.
+
+* **CV behind a button.** On Resdex `/v3/preview` the CV is a "Download Resume" / "Attached CV" button, not a link. The result now says so (partial, button named) instead of "no link visible". XS-Hunt still never clicks Naukri buttons.
+
+* **Resdex /v3/preview.** A stored candidate link lands on `/v3/preview`; that path was not treated as a profile page, so the profile was never read (seen in a real failure: 6149 chars of text, 1 card, 1 dialog). It is now.
+
+* **Profile not recognised.** The profile is now looked for for up to ~12 s after the page loads (it was read once after 2.5 s). When it still is not found, the reason says what the page looked like (path, amount of text, cards, dialogs) and why Resdex's own call was not used, so the cause can be read instead of guessed.
+
 * **Get profile & resume** now tries Resdex's own calls first (the tab is not moved), then the page route, like the automatic unlock. The tab is no longer reloaded when it is already on the results page. Reasons are shortened to what the platform accepts, so a long reason can no longer leave a request pending for ever.
 
 * **Expired Naukri links.** A candidate link that lands on `/v3/error?errcode=linkUnavailable` is reported as unavailable (nothing opened, no credit). The stored link is replaced by the fresh link the candidate's card shows on the Resdex page when one is on screen. The tab never returns to an error page.

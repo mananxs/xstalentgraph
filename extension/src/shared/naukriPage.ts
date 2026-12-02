@@ -40,3 +40,16 @@ export function freshLinkFor(name: string | null, cards: ReadonlyArray<{ rawText
   const hits = cards.filter((c) => c.profileUrl && c.rawText.split("\n").map(norm).filter(Boolean).slice(0, 3).includes(want));
   return hits.length === 1 ? hits[0]!.profileUrl : null;
 }
+
+/**
+ * Is this Resdex page path one that shows ONE candidate's profile? Same words as the card-link pattern plus Resdex's `/v3/preview`
+ * page, which is where a stored candidate link lands (seen in a real failure: path /v3/preview, 6149 chars of text, no profile-like path).
+ */
+export function isProfilePagePath(pathAndHash: string): boolean {
+  return /(profile|viewcv|cvview|candidate|resume|\bcv\b|\/preview\b)/i.test(pathAndHash);
+}
+
+/** A button (not a link) that Resdex uses for the CV, e.g. "Download Resume" / "Attached CV" (seen on /v3/preview). */
+export function isCvButtonLabel(label: string): boolean {
+  return /^(download|view|attached|get)[^a-z]{0,6}(cv|resume|r\u00e9sum\u00e9)\b/i.test(label.trim());
+}

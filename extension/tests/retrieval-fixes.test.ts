@@ -140,16 +140,17 @@ describe("issue 3: retrieval outcomes are honest", () => {
     assert.equal(((await t.agent.execute(cmd([req()]) as any)) as J).items[0].status, "done");
     assert.equal(asked.length, 2);
   });
-  it("scoring / import failing after the profile opened keeps the text and reports partial, not failed or done", async () => {
+  it("scoring / import failing after the profile opened keeps the text and the CV file, and reports partial, not failed or done", async () => {
     const t = setup({ page: profilePage(), platform: (p) => (p === "/score-profile" ? Response.json({ error: "AI unavailable" }, { status: 500 }) : undefined) });
     const r = (await t.agent.execute(cmd([req()]) as any)) as J;
     assert.equal(r.items[0].status, "partial");
     assert.match(r.items[0].reason, /AI unavailable/);
+    assert.match(r.items[0].reason, /CV saved/);
     assert.ok(t.calls.some((c) => c.path === "/agent/profile-text" && c.body.candidateId === "cand-1"));
-    assert.equal(t.uploads.length, 0);
+    assert.deepEqual(t.uploads.map((u) => u.path), ["/candidates/cand-1/resume"]);
   });
   it("nothing can be saved at all after the profile opened -> failed, and the reason says a credit may have been used", async () => {
-    const t = setup({ page: profilePage(), platform: (p) => (p === "/score-profile" || p === "/agent/profile-text" ? Response.json({ error: "down" }, { status: 500 }) : undefined) });
+    const t = setup({ page: profilePage(), platform: (p) => (p === "/score-profile" || p === "/agent/profile-text" || p === "/candidates/cand-1/resume" ? Response.json({ error: "down" }, { status: 500 }) : undefined) });
     const r = (await t.agent.execute(cmd([req()]) as any)) as J;
     assert.equal(r.items[0].status, "failed");
     assert.match(r.items[0].reason, /credit may have been used/);
@@ -187,3 +188,50 @@ describe("manual 'Get profile & resume' uses the direct route first", () => {
     assert.ok(r.items[0].reason.length <= 380);
   });
 });
+
+describe("a profile that Resdex draws late, and a profile that never shows", () => {
+  it("is read again until it appears (not once after 2.5 s)", async () => {
+    let reads = 0;
+    const t = setup({ page: (m) => (m.type === "READ_PROFILE" && ++reads < 4 ? { open: false, url: LINK, rawText: "", diag: "loading" } : profilePage()(m)) });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "done");
+    assert.equal(reads, 4);
+  });
+  it("when it never shows, the reason says what the page looked like and why Resdex's own call was not used", async () => {
+    const t = setup({ page: (m) => (m.type === "READ_PROFILE" ? { open: false, url: LINK, rawText: "", phones: [], emails: [], cvLinks: [], diag: "page /v3/x; 120 chars of text; 0 cards" } : undefined), gw: () => ({ ok: false, status: 404, contentType: "" }) });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "unavailable");
+    assert.match(r.items[0].reason, /did not show the full profile/);
+    assert.match(r.items[0].reason, /page \/v3\/x; 120 chars/);
+    assert.ok(r.items[0].reason.length <= 380);
+  });
+});
+
+describe("a CV that Resdex keeps behind a button", () => {
+  const CAND = { resId: "R9", uname: "U9", searchParamStr: "S9", sid: "9" };
+  const buttonPage = (cand: J | null) => (m: J) => (m.type === "GW_CAND" ? { ok: true, cand } : profilePage({ cvLinks: [], cvButton: "Download Resume" })(m));
+  it("is fetched with Resdex's own download call and the ids the page used; the button is never clicked", async () => {
+    const asked: string[] = [];
+    const t = setup({ page: buttonPage(CAND), gw: (m) => { asked.push(m.url); return /download\/resume/.test(m.url) ? { ok: true, status: 200, contentType: "application/pdf", base64: PDF } : { ok: false, status: 404, contentType: "" }; } });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "done", JSON.stringify(r));
+    const downloads = asked.filter((u) => /download\/resume/.test(u));
+    assert.equal(downloads.length, 1, "one download call, no retries");
+    assert.match(downloads[0]!, /jsprofile\/download\/resume\?AT=\d+&resId=R9&uname=U9&searchParamStr=S9&sid=9/);
+    assert.deepEqual(t.uploads.map((u) => u.path), ["/candidates/cand-1/resume"]);
+  });
+  it("without the page's candidate ids it is partial with the button named, never done", async () => {
+    const t = setup({ page: buttonPage(null) });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "partial");
+    assert.match(r.items[0].reason, /Download Resume.*not a link.*could not fetch/);
+    assert.equal(t.uploads.length, 0);
+  });
+  it("an HTML answer instead of a file is not saved as the CV", async () => {
+    const t = setup({ page: buttonPage(CAND), gw: () => ({ ok: true, status: 200, contentType: "text/html", base64: PDF }) });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "partial");
+    assert.equal(t.uploads.length, 0);
+  });
+});
+

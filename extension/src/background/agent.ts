@@ -1,4 +1,4 @@
-import { attemptsFor, candidateParams, flattenToText, hasCandidateParams, htmlToText, humanDelay, listingToCards, type GwAttempt, type GwIds } from "../shared/gateway";
+import { attemptsFor, candidateParams, flattenToText, hasCandidateParams, htmlToText, humanDelay, listingToCards, type CandidateParams, type GwAttempt, type GwIds } from "../shared/gateway";
 import { DEFAULT_SETTINGS, K, type ActiveJob, type AgentRun, type AgentRunState, type Config, type FieldVerdict, type JobSummary, type ProfileSnapshot, type SearchFill, type Settings } from "../shared/types";
 import { freshLinkFor, LINK_EXPIRED_REASON, linkProblem, looksLikeNaukriError, safeReturnUrl } from "../shared/naukriPage";
 import { toActive } from "../sidepanel/searchParams";
@@ -351,6 +351,23 @@ export function createAgent(deps: AgentDeps) {
     }
   }
 
+  /**
+   * The CV through Resdex's own download call (verified on a real page: GET .../jsprofile/download/resume with AT, resId, uname, searchParamStr, sid
+   * answers application/pdf). The candidate parameters are the ones the open profile page used for itself.
+   */
+  async function cvViaGateway(tabId: number): Promise<{ got?: { name: string; mime: string; base64: string }; error?: string }> {
+    const cand = (await ask<{ cand?: CandidateParams | null }>(tabId, { type: "GW_CAND" }).catch(() => null))?.cand;
+    if (!cand || !hasCandidateParams(cand)) return { error: "the page's own profile request was not seen, so this candidate's ids are unknown" };
+    const ids = await learnedIds(tabId);
+    if (!ids) return { error: "the Resdex account ids are not known yet" };
+    const r = await gwTry(tabId, "resume", attemptsFor("resume", ids, cand, now()).slice(0, 1), "base64");
+    if (r.problem) return { error: `Naukri said: ${r.problem}` };
+    const type = (r.reply?.contentType ?? "").split(";")[0]!.trim();
+    if (!r.reply?.base64 || !/pdf|msword|officedocument|rtf|octet-stream/i.test(type)) return { error: "Resdex did not return a CV file" };
+    const ext = /pdf/i.test(type) ? ".pdf" : /officedocument/i.test(type) ? ".docx" : /rtf/i.test(type) ? ".rtf" : /msword/i.test(type) ? ".doc" : ".pdf";
+    return { got: { name: `cv${ext}`, mime: type || "application/pdf", base64: r.reply.base64 } };
+  }
+
   /** `opened` = the full profile really opened in the recruiter's session (a Naukri credit may have been used), whatever happened afterwards. */
   async function retrieveOne(tabId: number, jobId: string, item: RetrievalItem): Promise<{ outcome: RetrievalState["results"][number]; opened: boolean }> {
     const res = (status: "done" | "partial" | "failed" | "unavailable", reason?: string, opened = false) => ({ outcome: { requestId: item.id, status, ...(reason ? { reason } : {}) }, opened });
@@ -364,50 +381,83 @@ export function createAgent(deps: AgentDeps) {
     if (await expired()) return res("unavailable", LINK_EXPIRED_REASON); // Naukri can redirect after the page has loaded
     const s = await ask<{ session?: string }>(tabId, { type: "AGENT_SESSION" }).catch(() => ({ session: "unknown" }));
     if (s.session && s.session !== "signed_in" && s.session !== "unknown") return res("failed", `Naukri session problem (${s.session.replace("_", " ")}); stopped.`);
-    const prof = await ask<ProfileSnapshot>(tabId, { type: "READ_PROFILE" }).catch(() => null);
-    if (!prof?.open) return res("unavailable", "Naukri did not show the full profile. It may need a view credit, or the link has expired. Nothing was spent by XS-Hunt.");
+    // Resdex draws the profile after the page has loaded: look for it for up to ~12 s instead of once.
+    let prof: ProfileSnapshot | null = null;
+    for (let tries = 0; tries < 8; tries++) {
+      prof = await ask<ProfileSnapshot>(tabId, { type: "READ_PROFILE" }).catch(() => null);
+      if (prof?.open) break;
+      if (await expired()) return res("unavailable", LINK_EXPIRED_REASON);
+      await sleep(1500);
+    }
+    if (!prof?.open) return res("unavailable", `Naukri did not show the full profile. It may need a view credit, or the link has expired. Nothing was spent by XS-Hunt.${prof?.diag ? ` (${prof.diag})` : ""}`);
 
-    // From here the profile is open. Whatever fails next is reported as it is: never "done", and never silently lost.
+    // From here the profile is open (a Naukri credit may have been used). Each part is saved and reported on its own: the CV file, the profile
+    // text and the scores. "done" only when all of them are saved; nothing is lost because another part failed.
+    // 1. The CV file first (no AI needed; the file is what the recruiter wants most).
+    let got: { ok?: boolean; error?: string; name?: string; mime?: string; base64?: string } | null = null;
+    let cvError = "download failed";
+    if (prof.cvLinks?.length) {
+      // The next link is tried only when the last one answered with something that is not a file (e.g. an HTML viewer page).
+      for (const link of prof.cvLinks.slice(0, 3)) {
+        const r = await ask<{ ok: boolean; error?: string; name?: string; mime?: string; base64?: string }>(tabId, { type: "FETCH_CV", href: link.href }).catch(() => null);
+        if (r?.ok && r.base64) {
+          got = r;
+          break;
+        }
+        cvError = r?.error ?? "download failed";
+        if (!/did not return/i.test(cvError)) break;
+      }
+    } else {
+      // No link: Resdex keeps the CV behind a button (Download Resume). The button only makes one gateway call; that same call is made here,
+      // with the ids the page itself used for this candidate. The button is never clicked.
+      const g = await cvViaGateway(tabId);
+      got = g.got ?? null;
+      cvError = g.error ?? cvError;
+    }
+    // 2. The profile: scored, filed, or at least its text kept. These calls run an AI judge, so they get more than the usual 30 s.
+    const slow = 100_000;
     let importedId = item.candidateId;
+    let profile: "full" | "text" | "none" = "none";
+    let profileWhy = "";
     try {
-      const { audit } = await api<{ audit: Json }>("/score-profile", { jobId, rawText: prof.rawText, profileUrl: prof.url });
-      const saved = await api<{ candidate: { id: string } }>("/import-candidate", { jobId, profileUrl: prof.url, rawText: prof.rawText, audit });
+      const { audit } = await api<{ audit: Json }>("/score-profile", { jobId, rawText: prof.rawText, profileUrl: prof.url }, undefined, slow);
+      const saved = await api<{ candidate: { id: string } }>("/import-candidate", { jobId, profileUrl: prof.url, rawText: prof.rawText, audit }, undefined, slow);
       importedId = saved.candidate.id;
+      profile = "full";
     } catch (e) {
       if (e instanceof Unauthorized) throw e;
-      const why = (e as Error).message.slice(0, 160);
-      const textSaved = await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText: prof.rawText }).then(() => true).catch(() => false);
-      return textSaved ? res("partial", `Profile opened and its text saved, but it could not be scored or filed: ${why}`, true) : res("failed", `Profile opened (a Naukri credit may have been used) but XS-Hunt could not save it: ${why}`, true);
+      profileWhy = (e as Error).message.slice(0, 140);
+      const textSaved = await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText: prof.rawText }, undefined, slow).then(() => true).catch(() => false);
+      profile = textSaved ? "text" : "none";
     }
-    if (!prof.cvLinks?.length) return res("partial", "Profile saved. No CV download link is visible on this profile.", true);
-    // The next link is tried only when the last one answered with something that is not a file (e.g. an HTML viewer page).
-    let got: { ok: boolean; error?: string; name?: string; mime?: string; base64?: string } | null = null;
-    let cvError = "download failed";
-    for (const link of prof.cvLinks.slice(0, 3)) {
-      const r = await ask<{ ok: boolean; error?: string; name?: string; mime?: string; base64?: string }>(tabId, { type: "FETCH_CV", href: link.href }).catch(() => null);
-      if (r?.ok && r.base64) {
-        got = r;
-        break;
+    // 3. Store the CV file with the candidate the recruiter selected (the platform also scores it against the job).
+    let cvSaved = false;
+    let cvWhy = got?.base64 ? "" : `CV not retrieved: ${cvError}.`;
+    if (got?.base64) {
+      const bytes = Uint8Array.from(atob(got.base64), (ch) => ch.charCodeAt(0));
+      const form = (withJob: boolean) => {
+        const fd = new FormData();
+        fd.append("file", new File([bytes], got!.name ?? "cv.pdf", { type: got!.mime }));
+        if (withJob) fd.append("jobId", jobId); // the platform scores the CV against this job
+        return fd;
+      };
+      try {
+        await api(`/candidates/${item.candidateId}/resume`, undefined, form(true));
+        cvSaved = true;
+        // /import-candidate can answer with another row for the same person: it gets the file too.
+        if (importedId !== item.candidateId) await api(`/candidates/${importedId}/resume`, undefined, form(false)).catch(() => null);
+      } catch (e) {
+        if (e instanceof Unauthorized) throw e;
+        cvWhy = `The CV was downloaded but not saved: ${(e as Error).message.slice(0, 140)}`;
       }
-      cvError = r?.error ?? "download failed";
-      if (!/did not return/i.test(cvError)) break;
+    } else if (!prof.cvLinks?.length) {
+      cvWhy = `${prof.cvButton ? `The CV is behind a "${prof.cvButton}" button, not a link, and` : "No CV link is visible, and"} XS-Hunt could not fetch it: ${cvError}.`;
     }
-    if (!got?.base64) return res("partial", `Profile saved. CV not retrieved: ${cvError}.`, true);
-    const bytes = Uint8Array.from(atob(got.base64), (ch) => ch.charCodeAt(0));
-    const form = (withJob: boolean) => {
-      const fd = new FormData();
-      fd.append("file", new File([bytes], got!.name ?? "cv.pdf", { type: got!.mime }));
-      if (withJob) fd.append("jobId", jobId); // the platform scores the CV against this job
-      return fd;
-    };
-    try {
-      // The CV goes to the candidate the recruiter selected. /import-candidate can answer with another row for the same person.
-      await api(`/candidates/${item.candidateId}/resume`, undefined, form(true));
-    } catch (e) {
-      return res("partial", `Profile saved. The CV was downloaded but not saved: ${(e as Error).message.slice(0, 160)}`, true);
-    }
-    if (importedId !== item.candidateId) await api(`/candidates/${importedId}/resume`, undefined, form(false)).catch(() => null);
-    return res("done", undefined, true);
+    if (profile === "full" && cvSaved) return res("done", undefined, true);
+    const profileNote = profile === "full" ? "Profile saved." : profile === "text" ? `Profile text saved but not scored: ${profileWhy}.` : `Profile could not be saved: ${profileWhy}.`;
+    const note = `${cvSaved ? "CV saved." : cvWhy} ${profileNote}`.replace(/\.\./g, ".").trim();
+    if (profile === "none" && !cvSaved) return res("failed", `Profile opened (a Naukri credit may have been used) but nothing could be saved. ${cvWhy} ${profileWhy}`.slice(0, 380), true);
+    return res("partial", note.slice(0, 380), true);
   }
 
   /* ───────────── gateway calls (made inside the Resdex tab, with its own session) ───────────── */
@@ -443,17 +493,29 @@ export function createAgent(deps: AgentDeps) {
   interface UnlockOutcome { status: "done" | "partial" | "failed" | "unavailable"; creditSpent: boolean; reason?: string; stop?: "session" | "rate" }
 
   /** Direct route: Resdex's own gateway calls from the Resdex tab. null = not possible for this candidate (the page-driven route takes over). */
+  /** Why Resdex's own calls were not used for the last candidate (shown with a failure so it can be explained). */
+  let directNote = "";
   async function openDirect(jobId: string, item: UnlockItem): Promise<UnlockOutcome | null> {
+    directNote = "";
     const params = candidateParams(item.profileUrl);
-    if (!hasCandidateParams(params)) return null;
+    if (!hasCandidateParams(params)) {
+      directNote = "the stored link has no candidate ids";
+      return null;
+    }
     const tabId = await ensureTab();
     const ids = await learnedIds(tabId);
-    if (!ids) return null;
+    if (!ids) {
+      directNote = "Resdex account ids not learned yet (run one search in Resdex first)";
+      return null;
+    }
     const profile = await gwTry(tabId, "profile", attemptsFor("profile", ids, params, now()), "text");
     if (profile.problem) return { status: "failed", creditSpent: false, reason: `Naukri said: ${profile.problem}.`, stop: profile.problem };
     const body = profile.reply?.text ?? "";
     // Not accepted (too short, or an expired-link / login page that came back as 200): nothing was opened, use the fallback.
-    if (!profile.reply || body.trim().length < 50 || looksLikeNaukriError(body)) return null;
+    if (!profile.reply || body.trim().length < 50 || looksLikeNaukriError(body)) {
+      directNote = !profile.reply ? "Resdex did not answer the profile call" : "Resdex answered with an error page, not a profile";
+      return null;
+    }
     // From here the profile was opened (a credit may be spent): whatever fails next, the outcome is at least "partial".
     let profileText: string;
     try {
@@ -505,7 +567,9 @@ export function createAgent(deps: AgentDeps) {
     if (fresh) item = { ...queued, profileUrl: fresh };
     const direct = await openDirect(jobId, item).catch((e) => ({ status: "failed", creditSpent: false, reason: (e as Error).message.slice(0, 200) }) as UnlockOutcome);
     if (direct) return direct;
-    return openByPage(jobId, item);
+    const viaPage = await openByPage(jobId, item);
+    if (directNote && viaPage.status === "unavailable" && viaPage.reason) return { ...viaPage, reason: `${viaPage.reason} Resdex's own call was not used: ${directNote}.`.slice(0, 390) };
+    return viaPage;
   }
 
   async function unlockLoop(jobId: string) {

@@ -220,6 +220,10 @@ export interface ProfileSnapshot {
   /** A number is shown but masked → the contact details are not unlocked on Resdex yet. */
   phoneMasked: boolean;
   cvLinks: { href: string; label: string }[];
+  /** Only when open is false: what the page looked like, so a failure can be explained instead of guessed. */
+  diag?: string;
+  /** Label of a CV button (not a link) on the open profile, e.g. "Download Resume". XS-Hunt never clicks it; it only reports it. */
+  cvButton?: string;
 }
 
 /** "Worth 1 CV View" recommendation. open = High Priority · review = Borderline · skip = Save Quota. */

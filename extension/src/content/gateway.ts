@@ -5,7 +5,7 @@
  *   2. EXECUTE: when the extension's service worker asks (GW_FETCH), make ONE same-origin request with the session cookies (credentials: "include")
  *      and return the status and body. It makes no request by itself and never retries.
  */
-import { idsFromUrls, sanitizeHeaders, problemOf } from "../shared/gateway";
+import { candidateFromUrls, idsFromUrls, sanitizeHeaders, problemOf, type CandidateParams } from "../shared/gateway";
 
 declare global {
   interface Window {
@@ -31,6 +31,16 @@ function idsNow() {
     return idsFromUrls(performance.getEntriesByType("resource").map((e) => e.name));
   } catch {
     return null;
+  }
+}
+
+/** The candidate the page is showing, from the page's own gateway calls (the call may have happened before this script started: resource timing has it too). */
+const seenUrls: string[] = [];
+function candidateNow(): CandidateParams | null {
+  try {
+    return candidateFromUrls([...performance.getEntriesByType("resource").map((e) => e.name), ...seenUrls]);
+  } catch {
+    return candidateFromUrls(seenUrls);
   }
 }
 
@@ -84,6 +94,7 @@ if (!window.__xsGateway) {
   window.addEventListener("message", (ev) => {
     const d = ev.data as { source?: string; url?: string; headers?: Record<string, string> } | null;
     if (ev.source !== window || ev.origin !== location.origin || d?.source !== "xs-gw" || typeof d.url !== "string") return;
+    if (seenUrls.length < 200) seenUrls.push(d.url);
     const ids = idsFromUrls([d.url]);
     const headers = d.headers && Object.keys(d.headers).length ? sanitizeHeaders(d.headers) : undefined;
     void remember({ ...(ids ? { ids } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}) });
@@ -93,6 +104,10 @@ if (!window.__xsGateway) {
   chrome.runtime.onMessage.addListener((msg: { type?: string; [k: string]: unknown }, _s, reply) => {
     if (msg?.type === "GW_IDS") {
       reply({ ok: true, ids: idsNow() });
+      return false;
+    }
+    if (msg?.type === "GW_CAND") {
+      reply({ ok: true, cand: candidateNow() });
       return false;
     }
     if (msg?.type === "GW_FETCH") {

@@ -84,8 +84,9 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
           {row.score !== null ? <ScoreRing score={row.score} size={52} /> : <span className="flex size-[52px] items-center justify-center rounded-full border border-dashed border-zinc-300 text-[10px] text-zinc-400">n/a</span>}
           <TierBadge tier={row.tier} />
           {typeof row.resumeScore === "number" && (
-            <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-700" title="Score of the CV against the job, next to the score of the profile / card. Candidates are ranked by the CV score once it exists.">
-              CV <b className="text-zinc-950">{row.resumeScore}</b> · Profile <b className="text-zinc-950">{row.aiScore ?? row.score ?? "–"}</b>
+            <span className="flex flex-col items-stretch gap-0.5 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-1 text-[11px] font-medium tabular-nums text-zinc-700" title="Score of the resume (CV) against the job, next to the score of the profile / card. Candidates are ranked by the resume score once it exists.">
+              <span className="flex justify-between gap-3">Resume score <b className="text-zinc-950">{row.resumeScore}</b></span>
+              <span className="flex justify-between gap-3">Profile score <b className="text-zinc-950">{row.aiScore ?? row.score ?? "–"}</b></span>
             </span>
           )}
           {row.overridden && (

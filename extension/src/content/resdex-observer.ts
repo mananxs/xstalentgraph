@@ -11,10 +11,10 @@ import { DEFAULT_SETTINGS, K, WORTH_LABEL, worthOf, type BgToContent, type CardR
 import { PILL_HOST_ATTR } from "./formFields";
 import { fillSearchFields, mapForm } from "./fillSearch";
 import { extractContacts } from "../shared/contact";
-import { linkProblem } from "../shared/naukriPage";
+import { isCvButtonLabel, isProfilePagePath, linkProblem } from "../shared/naukriPage";
 import { resultMatchesCard } from "../shared/util";
 import { readSearchState, searchSignature } from "./searchState";
-import { cardLink, cleanText, EXP_RE, findCards, hashStr, labelOf, PROFILE_URL_RE, SAL_RE, visible } from "./cards";
+import { cardLink, cleanText, EXP_RE, findCards, hashStr, labelOf, SAL_RE, visible } from "./cards";
 
 declare global {
   interface Window {
@@ -147,7 +147,7 @@ function main() {
       (d) => visible(d) && (d.innerText?.length ?? 0) > 500 && EXP_RE.test(d.innerText),
     );
     let source: HTMLElement | null = dlg ?? null;
-    if (!source && PROFILE_URL_RE.test(location.pathname + location.hash) && cardCount <= 1) {
+    if (!source && isProfilePagePath(location.pathname + location.hash) && cardCount <= 1) {
       source = document.querySelector<HTMLElement>("main") ?? document.body;
     }
     if (!source) return null;
@@ -162,7 +162,11 @@ function main() {
   /** Fresh read of the OPEN profile: text, phone(s)/e-mail (a number revealed after the first read is picked up), CV download links. */
   function readProfile(): ProfileSnapshot {
     const prof = detectProfile(findCards().length);
-    if (!prof) return { open: false, url: location.href, rawText: "", phones: [], emails: [], phoneMasked: false, cvLinks: [] };
+    if (!prof) {
+      const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"]')].filter(visible).length;
+      const diag = `page ${location.pathname.slice(0, 50)}; ${(document.body?.innerText ?? "").length} chars of text; profile-like path ${isProfilePagePath(location.pathname + location.hash)}; ${findCards().length} cards; ${dialogs} dialogs`;
+      return { open: false, url: location.href, rawText: "", phones: [], emails: [], phoneMasked: false, cvLinks: [], diag };
+    }
     const c = extractContacts(prof.rawText);
     const dlg = [...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"]')].find((d) => visible(d) && EXP_RE.test(d.innerText));
     const scope: ParentNode = dlg ?? document.querySelector("main") ?? document.body;
@@ -182,7 +186,11 @@ function main() {
         /* ignore malformed href */
       }
     }
-    return { open: true, url: prof.url, rawText: prof.rawText, phones: c.phones, emails: c.emails, phoneMasked: c.phoneMasked, cvLinks: cvLinks.slice(0, 4) };
+    const cvButton = [...scope.querySelectorAll<HTMLElement>('button,[role="button"]')]
+      .filter((b) => !b.closest(`[${PILL_HOST_ATTR}]`))
+      .map((b) => (b.innerText || b.getAttribute("aria-label") || b.title || "").replace(/\s+/g, " ").trim())
+      .find(isCvButtonLabel);
+    return { open: true, url: prof.url, rawText: prof.rawText, phones: c.phones, emails: c.emails, phoneMasked: c.phoneMasked, cvLinks: cvLinks.slice(0, 4), ...(cvButton ? { cvButton: cvButton.slice(0, 40) } : {}) };
   }
 
   /**

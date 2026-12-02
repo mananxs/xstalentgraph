@@ -75,6 +75,21 @@ export function candidateParams(link: string | null | undefined): CandidateParam
 /** A direct call needs at least the candidate's resId and uname; without them the page-driven flow is used. */
 export const hasCandidateParams = (p: CandidateParams): boolean => Boolean(p.resId && p.uname);
 
+/**
+ * The candidate parameters of the profile the page is showing, taken from the page's OWN gateway calls (newest first): the profile call
+ * (jsprofile), its html CV or the CV download all carry resId, uname, searchParamStr and sid. Verified on a real Resdex /v3/preview page, whose
+ * own address has none of these (it has uresid, paramString, uniqId, ...). Similar-profile / listing calls are ignored: they can be other people.
+ */
+export function candidateFromUrls(urls: readonly string[]): CandidateParams | null {
+  for (let i = urls.length - 1; i >= 0; i--) {
+    const kind = classifyUrl(urls[i]!);
+    if (kind !== "profile" && kind !== "htmlcv" && kind !== "resume") continue;
+    const p = candidateParams(urls[i]);
+    if (hasCandidateParams(p)) return p;
+  }
+  return null;
+}
+
 const qs = (o: Record<string, string | undefined>) => {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== "") sp.set(k, v);

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { decideSession, isChallengeVisible, type WidgetFacts } from "../src/shared/session";
-import { freshLinkFor, linkProblem, looksLikeNaukriError, safeReturnUrl } from "../src/shared/naukriPage";
+import { freshLinkFor, isCvButtonLabel, isProfilePagePath, linkProblem, looksLikeNaukriError, safeReturnUrl } from "../src/shared/naukriPage";
 
 const base = { url: "https://resdex.naukri.com/v3/search", text: "", hasPassword: false, hasCaptchaFrame: false, hasSearchUi: false, cardCount: 0 };
 
@@ -67,4 +67,32 @@ describe("Naukri link helpers", () => {
     assert.equal(freshLinkFor("Nobody", cards), null);
     assert.equal(freshLinkFor(null, cards), null);
   });
+});
+
+describe("isProfilePagePath", () => {
+  it("Resdex's /v3/preview page is a candidate profile page; a search page is not", () => {
+    assert.ok(isProfilePagePath("/v3/preview"));
+    assert.ok(isProfilePagePath("/profile/abc"));
+    assert.ok(isProfilePagePath("/v3/candidate-detail"));
+    assert.equal(isProfilePagePath("/v3/search"), false);
+    assert.equal(isProfilePagePath("/v3/previews-list"), false);
+  });
+});
+
+describe("isCvButtonLabel", () => {
+  it("matches Resdex's CV buttons and nothing else", () => {
+    for (const l of ["Download Resume", "Attached CV", "View CV", "Download CV"]) assert.ok(isCvButtonLabel(l), l);
+    for (const l of ["View phone number", "Search Resumes", "View IT skills", "Recruiters also viewed (200)"]) assert.equal(isCvButtonLabel(l), false, l);
+  });
+});
+
+
+import { candidateFromUrls } from "../src/shared/gateway";
+describe("candidateFromUrls", () => {
+  const P = "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-services/v0/companies/1/recruiters/2/jsprofile";
+  it("takes the newest profile / CV call of the page and ignores other calls", () => {
+    const urls = [`${P}?resId=A&uname=a&searchParamStr=s&sid=1`, `${P}/download/resume?AT=5&resId=B&uname=b&searchParamStr=s&sid=2`, "https://resdex.naukri.com/cloudgateway-resdex/recruiter-js-profile-listing-services/v0/simCvs/results?resId=Z&searchParamStr=s&sid=3", "https://resdex.naukri.com/v3/preview?uresid=1"];
+    assert.deepEqual(candidateFromUrls(urls), { resId: "B", uname: "b", searchParamStr: "s", sid: "2" });
+  });
+  it("is null when the page made no candidate call", () => assert.equal(candidateFromUrls(["https://resdex.naukri.com/v3/preview?uresid=1"]), null));
 });

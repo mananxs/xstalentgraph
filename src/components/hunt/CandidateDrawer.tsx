@@ -127,6 +127,12 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
           {detail && tab === "resume" && (
             <div className="space-y-3">
               {resumeState !== "pdf" && <RetrievalNote req={retrieval} />}
+              {typeof detail.match.resumeScore === "number" && (
+                <p className="flex flex-wrap gap-x-4 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700">
+                  <span>Resume score <b className="text-zinc-950">{detail.match.resumeScore}</b></span>
+                  <span>Profile score <b className="text-zinc-950">{detail.match.aiScore ?? "–"}</b></span>
+                </p>
+              )}
               {resumeState === "checking" && <Skeleton className="h-64" />}
               {resumeState === "pdf" && (
                 <div className="space-y-2">
