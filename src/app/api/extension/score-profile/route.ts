@@ -13,9 +13,7 @@ import { findJobInOrganization } from "@/server/repositories/jobRepository";
 export const dynamic = "force-dynamic";
 export const maxDuration = 90;
 
-/** Resdex preview links can be very long (search parameters); a link that does not fit is dropped instead of failing the whole request. */
-const urlField = z.string().optional().transform((v) => (v && v.length <= 1000 ? v : undefined));
-const body = z.object({ jobId: uuidSchema, rawText: z.string().min(200).max(60_000), profileUrl: urlField });
+const body = z.object({ jobId: uuidSchema, rawText: z.string().min(200).max(60_000), profileUrl: z.string().max(1000).optional() });
 
 /** POST /api/extension/score-profile - deep audit of an opened profile (or a card the recruiter chose to audit). */
 export async function POST(request: Request): Promise<Response> {

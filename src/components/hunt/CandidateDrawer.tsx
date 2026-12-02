@@ -145,7 +145,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
               )}
               {resumeState === "text" && (
                 <div className="space-y-2">
-                  <Notice tone="amber">Only the CV text was captured, not the original PDF. Select this candidate and press <b>Get profile &amp; resume</b> again to fetch the file.</Notice>
+                  <Notice tone="amber">Only the CV text was captured, not the original file.</Notice>
                   <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
                 </div>
               )}
