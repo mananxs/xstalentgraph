@@ -8,6 +8,8 @@ import { SOURCE_LABEL, STAGES, STAGE_LABEL, type CandidateRow } from "@/lib/hunt
 const LINK_ORDER = ["linkedin", "naukri", "github", "cutshort"];
 import { ScoreRing } from "../ScoreRing";
 import { WhyMatches } from "./WhyMatches";
+import { RetrievalNote } from "./RetrievalNote";
+import type { RetrievalReq } from "@/lib/retrievalStatus";
 import { Avatar, Badge, Button, SourceBadge, TierBadge } from "./ui";
 
 interface Props {
@@ -21,10 +23,12 @@ interface Props {
   onReject: (row: CandidateRow) => void;
   onOpen: (row: CandidateRow, tab?: "overview" | "notes" | "resume") => void;
   onChanged: () => void;
+  /** The last "Get profile & resume" request for this candidate, if any. */
+  retrieval?: RetrievalReq | null;
 }
 
 /** One candidate of a job: who, from where, how well they match and why, plus every recruiter action. */
-export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortlist, onStage, onReject, onOpen, onChanged }: Props) {
+export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortlist, onStage, onReject, onOpen, onChanged, retrieval }: Props) {
   const [why, setWhy] = useState(false);
   const shortlisted = row.shortlisted;
   const name = row.name ?? "Unnamed candidate";
@@ -113,6 +117,7 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
       </button>
       {why && <WhyMatches matchId={row.matchId} canEdit={canEdit} onChanged={onChanged} />}
 
+      {retrieval && <RetrievalNote req={retrieval} />}
       <footer className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-zinc-100 pt-3">
         <Button size="sm" variant={shortlisted ? "primary" : "secondary"} disabled={!canEdit} onClick={() => onShortlist(row)} aria-pressed={shortlisted}>
           {shortlisted ? <BookmarkCheck className="size-3.5" aria-hidden="true" /> : <Bookmark className="size-3.5" aria-hidden="true" />}

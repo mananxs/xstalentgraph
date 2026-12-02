@@ -312,22 +312,29 @@ export function createAgent(deps: AgentDeps) {
     for (; st.index < st.items.length; st.index++) {
       const item = st.items[st.index]!;
       let outcome: RetrievalState["results"][number];
+      let stopped = false;
       try {
-        outcome = (await retrieveOne(tabId, jobId, item)).outcome;
+        // Same route as the automatic unlock: Resdex's own calls from the Resdex tab first (the tab is not moved), then the page-driven route.
+        const o = await openOne(jobId, { unlockId: item.id, candidateId: item.candidateId, name: item.name, profileUrl: item.profileUrl, naukriId: null, score: 0 });
+        outcome = { requestId: item.id, status: o.status, ...(o.reason ? { reason: o.reason } : {}) };
+        stopped = Boolean(o.stop);
       } catch (e) {
         outcome = { requestId: item.id, status: "failed", reason: (e as Error).message };
       }
       st.results.push(outcome);
       await set(AGENT.retrieval, st); // progress survives a worker restart; a finished candidate is never opened again
-      if (outcome.reason && /session|captcha|signed/i.test(outcome.reason) && outcome.status === "failed") {
+      if (stopped || (outcome.reason && /session|captcha|signed/i.test(outcome.reason) && outcome.status === "failed")) {
         for (st.index++; st.index < st.items.length; st.index++) st.results.push({ requestId: st.items[st.index]!.id, status: "failed", reason: "Stopped: the Naukri session was lost." });
         break;
       }
       if (st.index < st.items.length - 1) await sleep(4000 + Math.random() * 4000); // behave like a person, one profile at a time
     }
-    if (st.returnUrl) await c.tabs.update(tabId, { url: st.returnUrl }).catch(() => null);
+    // Back to the results page only when the tab was moved away from it (never reload a page that is already there).
+    const here = await c.tabs.get(tabId).catch(() => null);
+    if (st.returnUrl && here?.url !== st.returnUrl) await c.tabs.update(tabId, { url: st.returnUrl }).catch(() => null);
     await c.storage.local.remove(AGENT.retrieval);
-    return { status: "done", items: st.results };
+    // The platform rejects a whole result whose reason is over 400 characters, which would leave every request "pending" for ever.
+    return { status: "done", items: st.results.map((r) => (r.reason && r.reason.length > 380 ? { ...r, reason: `${r.reason.slice(0, 377)}...` } : r)) };
   }
 
   /** The links the candidate cards on the Resdex page show right now (read-only). Stored links carry search-scoped parameters that expire. */

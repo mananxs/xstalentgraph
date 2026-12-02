@@ -41,7 +41,7 @@ export function RetrievalDialog({ open, jobId, rows, onClose, onDone }: { open: 
     <Modal open={open} onClose={onClose} title="Get full profile and resume from Naukri" description="Only the candidates you selected. Nothing is opened automatically." widthClass="max-w-lg">
       {result ? (
         <div className="space-y-3">
-          <Notice tone="green"><CheckCircle2 className="mr-1 inline size-4" aria-hidden="true" /> {result.queued} request{result.queued === 1 ? "" : "s"} sent to your extension. It opens one profile at a time with a pause in between. Progress shows on each candidate.</Notice>
+          <Notice tone="green"><CheckCircle2 className="mr-1 inline size-4" aria-hidden="true" /> {result.queued} request{result.queued === 1 ? "" : "s"} sent to your extension. It opens one profile at a time with a pause in between. The result, and the reason if something could not be retrieved, shows on each candidate.</Notice>
           {result.unavailable.length > 0 && (
             <ul className="space-y-1 text-sm text-amber-900">
               {result.unavailable.map((u) => <li key={u.candidateId} className="rounded-md bg-amber-50 px-2 py-1">{rows.find((r) => r.candidateId === u.candidateId)?.name ?? "Candidate"}: {u.reason}</li>)}

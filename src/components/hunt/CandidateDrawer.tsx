@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
 import { hunt, STAGES, STAGE_LABEL, type MatchDetail } from "@/lib/hunt";
 import { WhyMatches } from "./WhyMatches";
+import { RetrievalNote } from "./RetrievalNote";
+import type { RetrievalReq } from "@/lib/retrievalStatus";
 import { Avatar, Badge, Button, inputClass, Notice, Skeleton, SourceBadge, TierBadge } from "./ui";
 
 type Tab = "overview" | "notes" | "resume" | "activity";
@@ -12,7 +14,7 @@ type Tab = "overview" | "notes" | "resume" | "activity";
 const EVENT_TEXT: Record<string, string> = { stage: "Stage change", note: "Note added", override: "Score overridden", override_cleared: "Override removed", capture: "Captured from Naukri", evaluation: "Evaluated", rubric: "Rubric changed", rescore: "Re-evaluated", interview: "Interview scheduled", reminder: "Reminder set", resume_view: "Resume viewed", resume_download: "Resume downloaded" };
 
 /** Everything about one candidate for one job, in a side panel. The resume opens here, from XS-Hunt's own storage. */
-export function CandidateDrawer({ matchId, candidateId, initialTab = "overview", canEdit, onClose, onChanged }: { matchId: string; candidateId: string; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void }) {
+export function CandidateDrawer({ matchId, candidateId, initialTab = "overview", canEdit, onClose, onChanged, retrieval }: { matchId: string; candidateId: string; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void; retrieval?: RetrievalReq | null }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +125,8 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
           )}
 
           {detail && tab === "resume" && (
-            <div>
+            <div className="space-y-3">
+              {resumeState !== "pdf" && <RetrievalNote req={retrieval} />}
               {resumeState === "checking" && <Skeleton className="h-64" />}
               {resumeState === "pdf" && (
                 <div className="space-y-2">

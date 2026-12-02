@@ -167,3 +167,23 @@ describe("issue 3: retrieval outcomes are honest", () => {
     assert.ok(!t2.calls.some((c) => c.path === "/agent/profile-text"), "the error page was not stored as a profile");
   });
 });
+
+describe("manual 'Get profile & resume' uses the direct route first", () => {
+  it("when Resdex's own calls answer, the tab is not moved and the profile text and CV are saved", async () => {
+    const navigated: string[] = [];
+    const t = setup({
+      onNavigate: (u) => navigated.push(u),
+      gw: (m) => (/download\/resume/.test(m.url) ? { ok: true, status: 200, contentType: "application/pdf", base64: PDF } : /htmlcv/.test(m.url) ? { ok: true, status: 200, contentType: "text/html", text: "<p>Platform engineer with nine years of Kubernetes and Go delivery.</p>" } : { ok: true, status: 200, contentType: "application/json", text: JSON.stringify({ name: "Asha Rao", skills: ["Go", "Kubernetes"], summary: "Platform engineer leading reliability work for retail clients." }) }),
+    });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.equal(r.items[0].status, "done", JSON.stringify(r));
+    assert.deepEqual(navigated, [], "the recruiter's tab was never navigated");
+    assert.ok(t.calls.some((c) => c.path === "/agent/profile-text" && c.body.candidateId === "cand-1"));
+    assert.deepEqual(t.uploads.map((u) => u.path), ["/candidates/cand-1/resume"]);
+  });
+  it("a reason longer than the platform accepts is shortened so the whole result is not rejected", async () => {
+    const t = setup({ page: profilePage(), platform: (p) => (p === "/score-profile" || p === "/agent/profile-text" ? Response.json({ error: "x".repeat(400) }, { status: 500 }) : undefined) });
+    const r = (await t.agent.execute(cmd([req()]) as any)) as J;
+    assert.ok(r.items[0].reason.length <= 380);
+  });
+});

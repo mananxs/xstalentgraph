@@ -1,5 +1,7 @@
 # XS-Hunt extension 2.6.1
 
+* **Get profile & resume** now tries Resdex's own calls first (the tab is not moved), then the page route, like the automatic unlock. The tab is no longer reloaded when it is already on the results page. Reasons are shortened to what the platform accepts, so a long reason can no longer leave a request pending for ever.
+
 * **Expired Naukri links.** A candidate link that lands on `/v3/error?errcode=linkUnavailable` is reported as unavailable (nothing opened, no credit). The stored link is replaced by the fresh link the candidate's card shows on the Resdex page when one is on screen. The tab never returns to an error page.
 * **Session detection.** Google's invisible reCAPTCHA badge, hidden containers and the words "captcha" / "your session" in page text no longer turn a working Resdex page into "captcha". A visible challenge or a dialog asking for one still does; it is only detected, never solved. If the remembered Resdex tab is not signed in, another signed-in Resdex tab is used.
 * **Honest retrieval results.** Profile opened but scoring/import failed -> `partial` (text kept) or `failed`; CV refused or not downloaded -> `partial`; `done` only when the profile and the CV file are saved. The CV is stored on the candidate the recruiter selected. DOC/RTF CVs are accepted. Error pages returned as HTTP 200 are never stored as a profile.
