@@ -110,12 +110,14 @@ const SYSTEM = [
   "GRADE EVERY listed requirement (skill, tool, title, responsibility) on this 4-level evidence scale, using the requirement text EXACTLY as given in 'item':",
   "DIRECT = the candidate text explicitly shows hands-on experience with exactly this;",
   "TRANSFERABLE = the exact keyword is absent but the candidate shows a DIRECT INDUSTRY EQUIVALENT that a hiring manager would accept (for example Snowflake <-> BigQuery or Redshift, Azure <-> AWS, Lead Data Engineer <-> Staff Data Architect); candidate_evidence MUST name the equivalent found and say why it counts;",
-  "IMPLICIT = not named, but clearly implied by the projects, architecture or outcomes described (name them in candidate_evidence);",
+  "IMPLICIT = not named, but clearly implied by the projects, architecture or outcomes described (name them in candidate_evidence). A requirement that the candidate's described work necessarily involves is IMPLICIT, not MISSING (for example building Azure Data Factory pipelines implies ELT, and a warehouse project implies data modelling and data warehousing);",
   "MISSING = a true gap: no exact match and no transferable equivalent. Use MISSING only when you are sure; do not mark something MISSING just because its keyword is absent.",
   "candidate_evidence for DIRECT and IMPLICIT are short phrases COPIED EXACTLY from the candidate text.",
   "Other dimensions get an integer 0-100 (90+ clearly exceeds the need, 70-89 meets it, 50-69 partly, 25-49 weakly, 0-24 contradicts it);",
   "if the text gives NO evidence for a dimension return score null (it then earns no points, so use null only when the text truly has nothing on it, and never guess);",
   "do not reward keyword stuffing; skills shown in roles and achievements outweigh a keyword list.",
+  "A relevant professional certification (for example Snowflake SnowPro, Azure DP-203, Databricks) is real evidence: credit it as DIRECT for the skill it certifies and let it lift the education / certifications and skills factors, even when the job does not list certifications.",
+  "Calibrate like an experienced recruiter: a candidate who meets every must-have, has the required years and a matching title scores 85-95 on the factors they meet; do not hold back marks for keywords that are merely absent.",
   "THEN, separately, give a holistic_recruiter_score (0-100): your overall top-down judgement of how good a hire this candidate would be for THIS job, as a senior hiring manager who looks at the whole person (career trajectory, seniority, impact, transferable strengths), not at the checklist; and a recruiter_summary of 2 or 3 plain sentences that say WHY the candidate is or is not a fit (name the strongest evidence and the biggest gap).",
   "Answer with JSON only.",
 ].join(" ");
@@ -156,7 +158,7 @@ function promptFor(job: ScoringJob & { description: string }, rubric: RubricData
     `\nGRADE THESE REQUIREMENTS (DIRECT / TRANSFERABLE / IMPLICIT / MISSING), put them in "evidence", copying each item text exactly:`,
     [list("evidence.skills", graded.skills), list("evidence.tools", graded.tools), list("evidence.titles (the candidate needs to fit ONE of them; consider equivalent titles and seniority)", graded.titles), list("evidence.responsibilities", graded.responsibilities)].filter(Boolean).join("\n\n") || "(none listed: leave evidence empty)",
     `\nSCORE THESE DIMENSIONS 0-100 (use these exact keys; for dimensions whose requirements are graded above, give your overall impression too):\n${rubricBrief(rubric, base)}`,
-    `\nCANDIDATE (facts read from the card: ${parsed || "none"})\nCandidate text:\n"""\n${redact(facts.text).replace(/\s+/g, " ").slice(0, 6000)}\n"""`,
+    `\nCANDIDATE (facts read from the card: ${parsed || "none"})\nCandidate text:\n"""\n${redact(facts.text).replace(/\s+/g, " ").slice(0, 14000)}\n"""`,
     `\nReturn JSON: {"candidateName": "<name exactly as in the text>", "recruiter_summary": "<2-3 sentences>", "holistic_recruiter_score": 0-100, "evidence": {"skills": [{"item": "...", "level": "DIRECT|TRANSFERABLE|IMPLICIT|MISSING", "candidate_evidence": "..."}], "tools": [...], "titles": [...], "responsibilities": [...]}, "dimensions": {"<key>": {"score": 0-100 or null, "reason": "...", "evidence": ["exact phrase", ...]}}}`,
   ].filter(Boolean).join("\n");
 }
@@ -301,7 +303,7 @@ export async function judgeCandidate(job: ScoringJob & { description: string }, 
   if (opts.ai === false || !llm.configured) return { ...rules, aiError: opts.ai === false ? undefined : "No AI key is available (add yours in Settings)." };
   if (llm.isPaused()) return { ...rules, aiError: "AI is paused for a moment after repeated failures." };
 
-  const key = createHash("sha256").update(JSON.stringify(["v3", job.title, job.description?.slice(0, 5000), rubric, facts])).digest("hex");
+  const key = createHash("sha256").update(JSON.stringify(["v4", job.title, job.description?.slice(0, 5000), rubric, facts])).digest("hex");
   const hit = cache.get(key);
   if (hit) return hit;
   try {

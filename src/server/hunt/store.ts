@@ -4,7 +4,7 @@ import { prisma } from "@/server/db";
 import type { JobDetails } from "@/server/repositories/jobRepository";
 import { scoringJob } from "@/server/extension/scoring";
 import { judgeCandidate } from "./aiJudge";
-import type { CandidateFacts, EvaluationResult } from "./evaluate";
+import { RUBRIC_SHARE, type CandidateFacts, type EvaluationResult } from "./evaluate";
 import { factsForResume, factsFromCandidateRow } from "./facts";
 import { findIdentity, normEmail, normPhone, type IdentityProbe, type MatchReason } from "./identity";
 import { defaultRubric, isLegacyRubric, sanitizeRubric, upgradeRubric, type RubricData } from "./rubric";
@@ -88,7 +88,7 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version,
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, textLen: p.facts.text.length } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: Math.round(RUBRIC_SHARE * 100), holistic: Math.round((1 - RUBRIC_SHARE) * 100) }, textLen: p.facts.text.length } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },
@@ -122,7 +122,7 @@ export async function scoreResume(p: { job: JobDetails; rubric: ActiveRubric; ca
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version, basis: "resume",
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, textLen: text.length, basis: "resume" } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: Math.round(RUBRIC_SHARE * 100), holistic: Math.round((1 - RUBRIC_SHARE) * 100) }, textLen: text.length, basis: "resume" } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },
