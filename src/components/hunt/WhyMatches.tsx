@@ -49,6 +49,11 @@ function ResumePanel({ ev, profileScore }: { ev: NonNullable<MatchDetail["resume
         <p className="text-sm tabular-nums text-zinc-900">CV <b>{ev.total}</b> · Profile <b>{profileScore}</b></p>
       </div>
       {text && <p className="mt-1 text-sm leading-relaxed text-zinc-900">{text}</p>}
+      {meta.blend && typeof meta.rubricScore === "number" && typeof meta.holisticScore === "number" && (
+        <p className="mt-1 text-[11px] tabular-nums text-zinc-500" title={`CV score = ${meta.blend.rubric}% rubric + ${meta.blend.holistic}% AI JD matching.`}>
+          Rubric {meta.rubricScore} · AI match {meta.holisticScore} → CV {ev.total}
+        </p>
+      )}
       {ev.strengths.length > 0 && <p className="mt-1 text-xs text-zinc-700"><b>Strengths:</b> {ev.strengths.slice(0, 3).join(" · ")}</p>}
       {ev.concerns.length > 0 && <p className="mt-0.5 text-xs text-zinc-700"><b>Concerns:</b> {ev.concerns.slice(0, 3).join(" · ")}</p>}
     </div>
@@ -116,7 +121,7 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
           <p className="text-[11px] font-semibold uppercase tracking-wide text-accent">Why this candidate</p>
           <p className="mt-1 text-sm leading-relaxed text-zinc-900">{summary}</p>
           {blended && (
-            <p className="mt-2 text-[11px] tabular-nums text-zinc-500" title="The final score is 75% the weighted rubric and 25% a senior hiring manager's overall view.">
+            <p className="mt-2 text-[11px] tabular-nums text-zinc-500" title={`The final score is ${meta.blend?.rubric ?? 50}% the weighted rubric and ${meta.blend?.holistic ?? 50}% the AI's JD matching (a senior hiring manager's overall view).`}>
               Rubric {meta.rubricScore} · Hiring-manager view {meta.holisticScore} → final {ev.total}
             </p>
           )}

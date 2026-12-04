@@ -11,10 +11,9 @@ import { DEFAULT_SETTINGS, K, WORTH_LABEL, worthOf, type BgToContent, type CardR
 import { PILL_HOST_ATTR } from "./formFields";
 import { fillSearchFields, mapForm } from "./fillSearch";
 import { extractContacts } from "../shared/contact";
-import { isCvButtonLabel, isProfilePagePath, linkProblem } from "../shared/naukriPage";
 import { resultMatchesCard } from "../shared/util";
 import { readSearchState, searchSignature } from "./searchState";
-import { cardLink, cleanText, EXP_RE, findCards, hashStr, labelOf, SAL_RE, visible } from "./cards";
+import { cardLink, cleanText, EXP_RE, findCards, hashStr, labelOf, PROFILE_URL_RE, SAL_RE, visible } from "./cards";
 
 declare global {
   interface Window {
@@ -147,7 +146,7 @@ function main() {
       (d) => visible(d) && (d.innerText?.length ?? 0) > 500 && EXP_RE.test(d.innerText),
     );
     let source: HTMLElement | null = dlg ?? null;
-    if (!source && isProfilePagePath(location.pathname + location.hash) && cardCount <= 1) {
+    if (!source && PROFILE_URL_RE.test(location.pathname + location.hash) && cardCount <= 1) {
       source = document.querySelector<HTMLElement>("main") ?? document.body;
     }
     if (!source) return null;
@@ -162,11 +161,7 @@ function main() {
   /** Fresh read of the OPEN profile: text, phone(s)/e-mail (a number revealed after the first read is picked up), CV download links. */
   function readProfile(): ProfileSnapshot {
     const prof = detectProfile(findCards().length);
-    if (!prof) {
-      const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"]')].filter(visible).length;
-      const diag = `page ${location.pathname.slice(0, 50)}; ${(document.body?.innerText ?? "").length} chars of text; profile-like path ${isProfilePagePath(location.pathname + location.hash)}; ${findCards().length} cards; ${dialogs} dialogs`;
-      return { open: false, url: location.href, rawText: "", phones: [], emails: [], phoneMasked: false, cvLinks: [], diag };
-    }
+    if (!prof) return { open: false, url: location.href, rawText: "", phones: [], emails: [], phoneMasked: false, cvLinks: [] };
     const c = extractContacts(prof.rawText);
     const dlg = [...document.querySelectorAll<HTMLElement>('[role="dialog"],[aria-modal="true"]')].find((d) => visible(d) && EXP_RE.test(d.innerText));
     const scope: ParentNode = dlg ?? document.querySelector("main") ?? document.body;
@@ -186,41 +181,33 @@ function main() {
         /* ignore malformed href */
       }
     }
-    const cvButton = [...scope.querySelectorAll<HTMLElement>('button,[role="button"]')]
-      .filter((b) => !b.closest(`[${PILL_HOST_ATTR}]`))
-      .map((b) => (b.innerText || b.getAttribute("aria-label") || b.title || "").replace(/\s+/g, " ").trim())
-      .find(isCvButtonLabel);
-    return { open: true, url: prof.url, rawText: prof.rawText, phones: c.phones, emails: c.emails, phoneMasked: c.phoneMasked, cvLinks: cvLinks.slice(0, 4), ...(cvButton ? { cvButton: cvButton.slice(0, 40) } : {}) };
+    return { open: true, url: prof.url, rawText: prof.rawText, phones: c.phones, emails: c.emails, phoneMasked: c.phoneMasked, cvLinks: cvLinks.slice(0, 4) };
   }
 
   /**
    * "Attach CV" (recruiter pressed the button): downloads the CV through the recruiter's own logged-in session — exactly what
-   * clicking the link does — and hands the bytes to the extension. naukri.com hosts only, ≤ 4 MB, PDF/DOC/DOCX/RTF only.
+   * clicking the link does — and hands the bytes to the extension. naukri.com hosts only, ≤ 4 MB, PDF/DOCX only.
    */
   async function fetchCv(href: string): Promise<{ ok: boolean; error?: string; name?: string; mime?: string; base64?: string }> {
     try {
       const u = new URL(href, location.href);
       if (!/(^|\.)naukri\.com$/i.test(u.hostname) || u.protocol !== "https:") return { ok: false, error: "Only naukri.com CV links can be fetched" };
       const res = await fetch(u.href, { credentials: "include" });
-      if (linkProblem(res.url)) return { ok: false, error: "Naukri says this CV link has expired" };
       if (!res.ok) return { ok: false, error: `Resdex answered ${res.status} — the CV may need a download credit or the link expired` };
       const buf = await res.arrayBuffer();
       if (buf.byteLength > 4 * 1024 * 1024) return { ok: false, error: "CV is larger than 4 MB" };
-      const head = new Uint8Array(buf.slice(0, 5));
+      const head = new Uint8Array(buf.slice(0, 4));
       const isPdf = head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46; // %PDF
       const isZip = head[0] === 0x50 && head[1] === 0x4b; // PK → docx
-      const isDoc = head[0] === 0xd0 && head[1] === 0xcf && head[2] === 0x11 && head[3] === 0xe0; // legacy .doc (the platform accepts it)
-      const isRtf = head[0] === 0x7b && head[1] === 0x5c && head[2] === 0x72 && head[3] === 0x74 && head[4] === 0x66; // {\rtf
-      if (!isPdf && !isZip && !isDoc && !isRtf) return { ok: false, error: "That link did not return a PDF, DOC or DOCX file" };
+      if (!isPdf && !isZip) return { ok: false, error: "That link did not return a PDF or DOCX file" };
       const cd = res.headers.get("content-disposition") ?? "";
       const fromHeader = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1];
       const name = decodeURIComponent(fromHeader ?? u.pathname.split("/").pop() ?? "cv") .replace(/[^\w.\- ]+/g, "_");
-      const ext = isPdf ? ".pdf" : isZip ? ".docx" : isDoc ? ".doc" : ".rtf";
-      const mime = isPdf ? "application/pdf" : isZip ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : isDoc ? "application/msword" : "application/rtf";
+      const ext = isPdf ? ".pdf" : ".docx";
       let bin = "";
       const bytes = new Uint8Array(buf);
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      return { ok: true, name: /\.(pdf|docx?|rtf)$/i.test(name) ? name : `${name}${ext}`, mime, base64: btoa(bin) };
+      return { ok: true, name: /\.(pdf|docx)$/i.test(name) ? name : `${name}${ext}`, mime: isPdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document", base64: btoa(bin) };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }

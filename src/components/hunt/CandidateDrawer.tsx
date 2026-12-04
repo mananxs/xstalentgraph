@@ -5,8 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
 import { hunt, STAGES, STAGE_LABEL, type MatchDetail } from "@/lib/hunt";
 import { WhyMatches } from "./WhyMatches";
-import { RetrievalNote } from "./RetrievalNote";
-import type { RetrievalReq } from "@/lib/retrievalStatus";
 import { Avatar, Badge, Button, inputClass, Notice, Skeleton, SourceBadge, TierBadge } from "./ui";
 
 type Tab = "overview" | "notes" | "resume" | "activity";
@@ -14,7 +12,7 @@ type Tab = "overview" | "notes" | "resume" | "activity";
 const EVENT_TEXT: Record<string, string> = { stage: "Stage change", note: "Note added", override: "Score overridden", override_cleared: "Override removed", capture: "Captured from Naukri", evaluation: "Evaluated", rubric: "Rubric changed", rescore: "Re-evaluated", interview: "Interview scheduled", reminder: "Reminder set", resume_view: "Resume viewed", resume_download: "Resume downloaded" };
 
 /** Everything about one candidate for one job, in a side panel. The resume opens here, from XS-Hunt's own storage. */
-export function CandidateDrawer({ matchId, candidateId, initialTab = "overview", canEdit, onClose, onChanged, retrieval }: { matchId: string; candidateId: string; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void; retrieval?: RetrievalReq | null }) {
+export function CandidateDrawer({ matchId, candidateId, initialTab = "overview", canEdit, onClose, onChanged }: { matchId: string; candidateId: string; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +20,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
   const [busy, setBusy] = useState(false);
   const [when, setWhen] = useState("");
   const [remind, setRemind] = useState({ at: "", text: "" });
-  const [resumeState, setResumeState] = useState<"checking" | "pdf" | "text" | "profile" | "none" | "error">("checking");
+  const [resumeState, setResumeState] = useState<"checking" | "pdf" | "text" | "none">("checking");
   const [resumeText, setResumeText] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -35,16 +33,15 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
     setResumeState("checking");
     fetch(`/api/candidates/${candidateId}/resume`, { cache: "no-store" })
       .then(async (r) => {
-        if (r.status === 404) return setResumeState("none"); // only a 404 means nothing is stored; a failed request is not "no resume"
-        if (!r.ok) return setResumeState("error");
+        if (!r.ok) return setResumeState("none");
         if ((r.headers.get("content-type") ?? "").includes("pdf")) return setResumeState("pdf");
         if ((r.headers.get("content-type") ?? "").startsWith("text/")) {
           setResumeText(await r.text());
-          return setResumeState(r.headers.get("x-resume-source") === "profile-text" ? "profile" : "text");
+          return setResumeState("text");
         }
         setResumeState("pdf"); // other documents: offered as a download
       })
-      .catch(() => setResumeState("error"));
+      .catch(() => setResumeState("none"));
   }, [tab, candidateId]);
 
   useEffect(() => {
@@ -125,14 +122,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
           )}
 
           {detail && tab === "resume" && (
-            <div className="space-y-3">
-              {resumeState !== "pdf" && <RetrievalNote req={retrieval} />}
-              {typeof detail.match.resumeScore === "number" && (
-                <p className="flex flex-wrap gap-x-4 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-700">
-                  <span>Resume score <b className="text-zinc-950">{detail.match.resumeScore}</b></span>
-                  <span>Profile score <b className="text-zinc-950">{detail.match.aiScore ?? "–"}</b></span>
-                </p>
-              )}
+            <div>
               {resumeState === "checking" && <Skeleton className="h-64" />}
               {resumeState === "pdf" && (
                 <div className="space-y-2">
@@ -145,18 +135,9 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
               )}
               {resumeState === "text" && (
                 <div className="space-y-2">
-                  <Notice tone="amber">Only the CV text was captured, not the original PDF. Select this candidate and press <b>Get profile &amp; resume</b> again to fetch the file.</Notice>
+                  <Notice tone="amber">Only the profile/CV text was captured, not the original file.</Notice>
                   <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
                 </div>
-              )}
-              {resumeState === "profile" && (
-                <div className="space-y-2">
-                  <Notice tone="amber">The Naukri profile was retrieved and saved, but no CV file or CV text reached XS-Hunt. The text below is the profile, not the resume.</Notice>
-                  <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
-                </div>
-              )}
-              {resumeState === "error" && (
-                <Notice tone="amber">The resume could not be loaded just now (the request failed). This does not mean none is saved: reload and try again. Nothing was requested from Naukri.</Notice>
               )}
               {resumeState === "none" && (
                 <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-zinc-300 px-6 py-12 text-center">

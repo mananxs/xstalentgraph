@@ -35,12 +35,12 @@ export interface CandidateFacts {
 /**
  * How strongly the profile backs one requirement (a skill, tool, title or responsibility). This replaces pass / fail:
  *   DIRECT       explicit, proven experience with exactly this                         credit 1.00
- *   TRANSFERABLE no exact keyword, but a direct industry equivalent (Snowflake <-> BigQuery, Lead Data Engineer <-> Staff Data Architect)  0.90
- *   IMPLICIT     not listed, but clearly implied by the projects / outcomes described (e.g. ADF pipelines imply ELT)   0.80
+ *   TRANSFERABLE no exact keyword, but a direct industry equivalent (Snowflake <-> BigQuery, Lead Data Engineer <-> Staff Data Architect)  0.75
+ *   IMPLICIT     not listed, but clearly implied by the projects / outcomes described   0.45
  *   MISSING      a true gap with no transferable equivalent                             0.00
  */
 export type EvidenceLevel = "DIRECT" | "TRANSFERABLE" | "IMPLICIT" | "MISSING";
-export const EVIDENCE_CREDIT: Readonly<Record<EvidenceLevel, number>> = Object.freeze({ DIRECT: 1, TRANSFERABLE: 0.9, IMPLICIT: 0.8, MISSING: 0 });
+export const EVIDENCE_CREDIT: Readonly<Record<EvidenceLevel, number>> = Object.freeze({ DIRECT: 1, TRANSFERABLE: 0.75, IMPLICIT: 0.45, MISSING: 0 });
 export type EvidenceKind = "skill" | "nice" | "tool" | "title" | "responsibility";
 export interface EvidenceItem {
   /** The requirement exactly as the job states it. */
@@ -70,7 +70,7 @@ export interface DimensionResult {
   parts?: { years: number | null; title: number | null; domain: number | null };
 }
 export interface EvaluationResult {
-  /** The final 0-100 score: 60 % rubric + 40 % holistic recruiter score when the AI gave one, else the rubric score alone. */
+  /** The final 0-100 score: 50 % rubric + 50 % holistic recruiter score when the AI gave one, else the rubric score alone. (Now 50 % rubric + 50 % AI JD matching.) */
   total: number;
   /** The weighted rubric score alone (0-100). */
   rubricScore: number;
@@ -93,7 +93,7 @@ export interface EvaluationResult {
 /** What the soft-skills factor scores when the profile gives no sign either way. */
 export const NEUTRAL_SOFT = 50;
 /** Share of the final score that comes from the rubric; the rest is the holistic recruiter score. */
-export const RUBRIC_SHARE = 0.6;
+export const RUBRIC_SHARE = 0.5;
 export const STRONG_AT = 75;
 export const POTENTIAL_AT = 55;
 /** Below this share of the rubric backed by evidence the tier is "needs more info"; below PROVISIONAL_BELOW it is "provisional". */
@@ -231,7 +231,7 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     facts.location && `Location: ${facts.location}`,
     facts.skills.length > 0 && `Skills: ${facts.skills.join(", ")}`,
     facts.expYears !== null && `Experience: ${facts.expYears} years`,
-    `Bio: ${text.replace(/\s+/g, " ").slice(0, 14000)}`,
+    `Bio: ${text.replace(/\s+/g, " ").slice(0, 6000)}`,
   ].filter(Boolean).join("\n");
 
   const skillsCfg = get("skills").config;
@@ -447,7 +447,7 @@ export function finish(
   const rubricRaw = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
   const rubricScore = clamp(rubricRaw);
 
-  // Hybrid: 60 % rubric + 40 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
+  // Hybrid: 50 % rubric + 50 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
   const holistic = info.holistic?.score ?? null;
   let total = holistic === null ? rubricRaw : RUBRIC_SHARE * rubricRaw + (1 - RUBRIC_SHARE) * holistic;
   // Quality gate: without half of the must-have skills (an equivalent counts) a candidate cannot look strong, whatever the holistic view says.

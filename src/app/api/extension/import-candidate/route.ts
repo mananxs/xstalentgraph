@@ -44,11 +44,9 @@ const audit = z.object({
   missingSkills: z.array(z.string()).default([]),
   verdict: z.string().default(""),
 });
-/** Resdex preview links can be very long (search parameters); a link that does not fit is dropped instead of failing the whole request. */
-const urlField = z.string().optional().transform((v) => (v && v.length <= 1000 ? v : undefined));
 const body = z.union([
   z.object({ jobId: uuidSchema, card }),
-  z.object({ jobId: uuidSchema, profileUrl: urlField, rawText: z.string().min(50).max(60_000), audit }),
+  z.object({ jobId: uuidSchema, profileUrl: z.string().max(1000).optional(), rawText: z.string().min(50).max(60_000), audit }),
 ]);
 
 const lpa = (value: number | null | undefined) => (typeof value === "number" && value > 0 ? `${value} LPA` : null);

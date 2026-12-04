@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "1ab85bd4-dfc8-4d86-b60f-5a9459f7ac99",
+  "status": "current",
+  "command": "deliver",
+  "type": "workflow",
+  "input": "C:\\Users\\ABCD\\Pictures\\xs-hunt (1)\\.archify\\workflow-repository-sourcing-20261204-144702\\candidate.json",
+  "output": "C:\\Users\\ABCD\\Pictures\\xs-hunt (1)\\.archify\\workflow-repository-sourcing-20261204-144702\\repository-sourcing.html",
+  "specification": {
+    "sha256": "10ea4a34019d07446ead3b7176dfefea6e5b18f56d76b93b5e719af76335a4dc",
+    "bytes": 7190
+  },
+  "artifact": {
+    "sha256": "3da1de5713fae1d40c47b02fdfc87aab1ce875723523886695440ac0fa391374",
+    "bytes": 950985
+  }
+}

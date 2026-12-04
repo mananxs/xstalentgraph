@@ -4,7 +4,6 @@ import { ApiError } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { requireRecruiter, requireWriter } from "@/server/auth";
-import { naukriNotReadyMessage } from "@/server/hunt/naukriReadiness";
 import { huntRoute } from "@/server/hunt/route";
 import { connectionView, createTask, jobPayload, queueCommand, taskEvent } from "@/server/hunt/tasks";
 import { findJobInOrganization } from "@/server/repositories/jobRepository";
@@ -14,12 +13,12 @@ export const dynamic = "force-dynamic";
 const body = z.object({
   jobId: uuidSchema,
   candidateIds: z.array(uuidSchema).min(1).max(25),
-  /** The recruiter confirmed that opening profiles / downloading CVs may spend Naukri credits. Without it nothing happens. */
-  creditAck: z.literal(true, { errorMap: () => ({ message: "Confirm the credit warning first: opening a profile or CV can use your Naukri view/download credits." }) }),
+  /** The recruiter confirmed that opening profiles may spend Naukri credits. Without it nothing happens. */
+  creditAck: z.literal(true, { errorMap: () => ({ message: "Confirm the credit warning first: opening a profile can use your Naukri view credits." }) }),
 });
 
 /**
- * POST /api/hunt/retrievals - approved request to open the full profile and download the CV of SELECTED candidates.
+ * POST /api/hunt/retrievals - approved request to open the full profile of SELECTED candidates (CVs are added by drag and drop in the extension).
  * Nothing is opened automatically: every candidate here was chosen by the recruiter and the credit warning was confirmed.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -30,8 +29,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!job) throw new ApiError(404, "Job not found.");
     const conn = await connectionView(recruiter.id);
     if (!conn.connected) throw new ApiError(409, "The extension is not connected, so profiles cannot be retrieved.");
-    const notReady = naukriNotReadyMessage(conn.naukri);
-    if (notReady) throw new ApiError(409, notReady);
+    if (conn.naukri !== "signed_in") throw new ApiError(409, `Naukri is not ready (${conn.naukri.replace("_", " ")}). Sign in to Resdex first.`);
 
     const candidates = await prisma.candidate.findMany({
       where: { id: { in: input.candidateIds }, organizationId: recruiter.organizationId, sources: { has: "naukri" }, matchScores: { some: { jobId: job.id } } },

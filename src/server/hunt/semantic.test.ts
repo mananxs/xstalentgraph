@@ -32,8 +32,8 @@ describe("equivalents", () => {
 });
 
 describe("4-level evidence (rule engine)", () => {
-  it("credits are 1 / 0.9 / 0.8 / 0", () => {
-    assert.deepEqual({ ...EVIDENCE_CREDIT }, { DIRECT: 1, TRANSFERABLE: 0.9, IMPLICIT: 0.8, MISSING: 0 });
+  it("credits are 1 / 0.75 / 0.45 / 0", () => {
+    assert.deepEqual({ ...EVIDENCE_CREDIT }, { DIRECT: 1, TRANSFERABLE: 0.75, IMPLICIT: 0.45, MISSING: 0 });
   });
   it("grades exact, equivalent and absent skills", () => {
     const hay = bq.text;
@@ -53,7 +53,7 @@ describe("4-level evidence (rule engine)", () => {
     const r = evaluateCandidate(sj, rubric, bq);
     const skills = r.dimensions.skills!;
     assert.equal(skills.items!.find((i) => i.item === "Snowflake")!.level, "TRANSFERABLE");
-    // Snowflake 0.9, Python 1, Airflow 1 -> 97 core, dbt missing is only a bonus, so no penalty
+    // Snowflake 0.75, Python 1, Airflow 1 -> 92 core, dbt missing is only a bonus, so no penalty
     assert.ok(skills.score! >= 90, String(skills.score));
     assert.ok(r.matchedSkills.includes("Snowflake"));
     assert.deepEqual(r.missingSkills, []);
@@ -65,7 +65,7 @@ describe("4-level evidence (rule engine)", () => {
     const without = scoreFromItems("skills", [{ item: "A", kind: "skill", level: "DIRECT", candidate_evidence: "x" }, { item: "B", kind: "nice", level: "MISSING", candidate_evidence: "" }]);
     assert.equal(withBonus, 100);
     assert.equal(without, 100);
-    assert.equal(creditOf([{ item: "a", kind: "skill", level: "IMPLICIT", candidate_evidence: "" }]), 0.8);
+    assert.equal(creditOf([{ item: "a", kind: "skill", level: "IMPLICIT", candidate_evidence: "" }]), 0.45);
   });
 });
 
@@ -127,15 +127,15 @@ const answer = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("AI judge: semantic grading + hybrid score", () => {
-  it("gives transferable credit, blends 60 / 40 with the holistic score and keeps the summary", async () => {
+  it("gives transferable credit, blends 50 / 50 with the holistic score and keeps the summary", async () => {
     replies = [answer()];
     const j = await withAiScope(() => judgeCandidate(sj, rubric, bq));
     assert.ok(isAiEngine(j.engine), j.engine);
     const r = j.result;
     assert.equal(r.dimensions.skills!.items!.find((i) => i.item === "Snowflake")!.level, "TRANSFERABLE");
     assert.equal(r.holisticScore, 88);
-    assert.equal(r.total, Math.round(0.6 * r.rubricScore + 0.4 * 88) === r.total ? r.total : Math.round(0.6 * r.rubricScore + 0.4 * 88), "total is the 60/40 blend");
-    assert.ok(Math.abs(r.total - (0.6 * r.rubricScore + 0.4 * 88)) <= 1);
+    assert.equal(r.total, Math.round(0.5 * r.rubricScore + 0.5 * 88) === r.total ? r.total : Math.round(0.5 * r.rubricScore + 0.5 * 88), "total is the 50/50 blend");
+    assert.ok(Math.abs(r.total - (0.5 * r.rubricScore + 0.5 * 88)) <= 1);
     assert.match(r.recruiterSummary, /same work as Snowflake/);
     assert.equal(j.summary, r.recruiterSummary);
     assert.ok(r.total >= 75, `${r.total}`);

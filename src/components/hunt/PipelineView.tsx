@@ -109,7 +109,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
                         </span>
                         {r.score !== null && <ScoreRing score={r.score} size={32} />}
                       </button>
-                      <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{typeof r.resumeScore === "number" && <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-700">Resume score {r.resumeScore} · Profile score {r.aiScore ?? r.score ?? "–"}</span>}{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
+                      <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{typeof r.resumeScore === "number" && <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-700">CV {r.resumeScore} · Profile {r.aiScore ?? r.score ?? "–"}</span>}{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
                       {!canEdit ? null : (
                         <label className="mt-1.5 block"><span className="sr-only">Move {r.name}</span>
                           <select value={r.stage} onChange={(e) => (e.target.value === "rejected" ? setReject(r) : void move(r, e.target.value))} className="h-7 w-full rounded-md border border-zinc-200 bg-white px-1 text-xs">

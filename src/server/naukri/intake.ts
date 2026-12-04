@@ -196,7 +196,7 @@ export async function saveNaukriShortlist(params: {
 
   const stored: IntakeResult["resume"] = saved.resumeData ? "file" : saved.resumeText ? "text" : "none";
   if (stored === "none" && !warning) warning = "No resume reached the platform. Open the profile in Naukri and press Save again once the CV has loaded.";
-  if (stored === "text" && !warning) warning = "Only the CV text was captured (the file could not be downloaded). Request the profile and resume again to fetch the PDF.";
+  if (stored === "text" && !warning) warning = "Only the CV text was captured (the file could not be downloaded).";
 
   return {
     candidateId: saved.id,

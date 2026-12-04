@@ -3,12 +3,11 @@
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { ChevronDown, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIngestion } from "@/hooks/useIngestion";
 import { useRole } from "@/hooks/useRole";
 import { api, toMessage } from "@/lib/api";
 import { hunt, SOURCE_LABEL, STAGES, STAGE_LABEL, TIER_LABEL, type CandidateRow, type ConnectionView } from "@/lib/hunt";
-import { latestByCandidate, type RetrievalReq } from "@/lib/retrievalStatus";
 import type { IntegrationDto, JobDetailDto } from "@/lib/types";
 import { IngestionStatus } from "../IngestionStatus";
 import { SourcingDialog } from "../SourcingDialog";
@@ -43,8 +42,6 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   const [reject, setReject] = useState<CandidateRow | null>(null);
   const [compare, setCompare] = useState(false);
   const [retrieve, setRetrieve] = useState(false);
-  const [retrievals, setRetrievals] = useState<Record<string, RetrievalReq>>({});
-  const pendingRef = useRef<Set<string>>(new Set());
   const [panel, setPanel] = useState(false);
   const [classic, setClassic] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -67,27 +64,6 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
       setLoading(false);
     }
   }, [jobId]);
-
-  /** Status of "Get profile & resume" requests. When one finishes, the candidate list is reloaded so the new score / resume shows. */
-  const refreshRetrievals = useCallback(async () => {
-    try {
-      const next = latestByCandidate((await hunt.retrievals(jobId)).requests);
-      const nowPending = new Set(Object.values(next).filter((r) => r.status === "pending").map((r) => r.candidateId));
-      const finished = [...pendingRef.current].some((id) => !nowPending.has(id));
-      pendingRef.current = nowPending;
-      setRetrievals(next);
-      if (finished) void load();
-    } catch {
-      /* the next poll tries again */
-    }
-  }, [jobId, load]);
-  const anyPending = Object.values(retrievals).some((r) => r.status === "pending");
-  useEffect(() => { void refreshRetrievals(); }, [refreshRetrievals]);
-  useEffect(() => {
-    if (!anyPending) return;
-    const t = setInterval(() => { if (document.visibilityState === "visible") void refreshRetrievals(); }, 4000);
-    return () => clearInterval(t);
-  }, [anyPending, refreshRetrievals]);
 
   useEffect(() => {
     api.getJob(jobId).then((r) => setJob(r.job)).catch((e: unknown) => setError(toMessage(e)));
@@ -254,7 +230,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
               {visible.map((r) => (
                 <CandidateCard key={r.matchId} row={r} rank={rankOf.get(r.matchId) ?? null} selected={selected.includes(r.matchId)} canEdit={canEdit} onSelect={toggleSelect}
                   onShortlist={(row) => void setStageOf(row, row.shortlisted ? "screening" : "shortlisted")}
-                  onStage={(row, to) => void setStageOf(row, to)} onReject={setReject} onOpen={(row, t) => setDrawer({ row, tab: t ?? "overview" })} onChanged={() => void load()} retrieval={retrievals[r.candidateId] ?? null} />
+                  onStage={(row, to) => void setStageOf(row, to)} onReject={setReject} onOpen={(row, t) => setDrawer({ row, tab: t ?? "overview" })} onChanged={() => void load()} />
               ))}
             </div>
           )}
@@ -262,10 +238,10 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
       )}
 
       {panel && <FindCandidatesPanel jobId={jobId} canEdit={canEdit} onClose={() => setPanel(false)} onCandidatesChanged={() => void load()} />}
-      {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} retrieval={retrievals[drawer.row.candidateId] ?? null} />}
+      {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} />}
       <RejectDialog row={reject} onClose={() => setReject(null)} onConfirm={async (reason) => { if (reject) await setStageOf(reject, "rejected", reason); }} />
       <CompareDialog open={compare} jobId={jobId} ids={selected} onClose={() => setCompare(false)} />
-      <RetrievalDialog open={retrieve} jobId={jobId} rows={chosen} onClose={() => setRetrieve(false)} onDone={() => { setSelected([]); void load(); void refreshRetrievals(); }} />
+      <RetrievalDialog open={retrieve} jobId={jobId} rows={chosen} onClose={() => setRetrieve(false)} onDone={() => { setSelected([]); void load(); }} />
       <SourcingDialog open={classic} onClose={() => setClassic(false)} purpose="sourcing" jobId={jobId} onSearchCurrent={(o) => ingestion.start(o)} onJobUpdated={() => api.getJob(jobId).then((r) => setJob(r.job))} onJobCreated={() => undefined} />
       {job && <EditJd open={editJd} job={job} onClose={() => setEditJd(false)} onSaved={(j) => { setJob(j); setEditJd(false); }} />}
     </div>
