@@ -4,7 +4,7 @@ import type { JobDetails } from "@/server/repositories/jobRepository";
 import type { RecruiterContext } from "@/server/repositories/recruiterRepository";
 
 /**
- * Credit-gated profile unlocks. Opening a candidate's full profile can spend a Naukri view credit, so XS-Hunt only does it:
+ * Credit-gated profile unlocks. Opening a candidate's full profile (and downloading the CV) can spend a Naukri view credit, so XS-Hunt only does it:
  *   - for candidates whose card / profile score is ABOVE AUTO_OPEN_MIN_SCORE (63),
  *   - once per candidate per job (the unique key of profile_unlocks),
  *   - and never more than AUTO_OPEN_DAILY_CAP per recruiter per day (counted in India time, where the Naukri day runs).

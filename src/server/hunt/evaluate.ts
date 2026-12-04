@@ -70,7 +70,7 @@ export interface DimensionResult {
   parts?: { years: number | null; title: number | null; domain: number | null };
 }
 export interface EvaluationResult {
-  /** The final 0-100 score: 50 % rubric + 50 % holistic recruiter score when the AI gave one, else the rubric score alone. (Now 50 % rubric + 50 % AI JD matching.) */
+  /** The final 0-100 score: 50 % rubric + 50 % holistic recruiter score when the AI gave one, else the rubric score alone. */
   total: number;
   /** The weighted rubric score alone (0-100). */
   rubricScore: number;

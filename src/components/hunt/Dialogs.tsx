@@ -53,7 +53,7 @@ export function RetrievalDialog({ open, jobId, rows, onClose, onDone }: { open: 
         <div className="space-y-3">
           <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <p>Opening a Naukri profile <b>may use your Resdex view / contact credits</b>. XS-Hunt does not download CVs: you drag the CV into the extension yourself. XS-Hunt cannot see or change your credit balance, and it will not get around any limit. If Naukri asks for a credit your account does not have, the request is marked unavailable.</p>
+            <p>Opening a Naukri profile or downloading a CV <b>may use your Resdex view / contact / download credits</b>. XS-Hunt cannot see or change your credit balance, and it will not get around any limit. If Naukri asks for a credit your account does not have, the request is marked unavailable.</p>
           </div>
           <p className="text-sm text-zinc-700"><b>{naukri.length}</b> Naukri candidate{naukri.length === 1 ? "" : "s"} selected{other > 0 ? ` (${other} from other sources are skipped: they have no Naukri profile)` : ""}:</p>
           <ul className="max-h-40 space-y-1 overflow-auto text-sm">

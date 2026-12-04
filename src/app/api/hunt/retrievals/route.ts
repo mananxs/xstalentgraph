@@ -13,12 +13,12 @@ export const dynamic = "force-dynamic";
 const body = z.object({
   jobId: uuidSchema,
   candidateIds: z.array(uuidSchema).min(1).max(25),
-  /** The recruiter confirmed that opening profiles may spend Naukri credits. Without it nothing happens. */
-  creditAck: z.literal(true, { errorMap: () => ({ message: "Confirm the credit warning first: opening a profile can use your Naukri view credits." }) }),
+  /** The recruiter confirmed that opening profiles / downloading CVs may spend Naukri credits. Without it nothing happens. */
+  creditAck: z.literal(true, { errorMap: () => ({ message: "Confirm the credit warning first: opening a profile or CV can use your Naukri view/download credits." }) }),
 });
 
 /**
- * POST /api/hunt/retrievals - approved request to open the full profile of SELECTED candidates (CVs are added by drag and drop in the extension).
+ * POST /api/hunt/retrievals - approved request to open the full profile and download the CV of SELECTED candidates.
  * Nothing is opened automatically: every candidate here was chosen by the recruiter and the credit warning was confirmed.
  */
 export async function POST(request: Request): Promise<Response> {
