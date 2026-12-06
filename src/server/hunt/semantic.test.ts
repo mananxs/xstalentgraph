@@ -127,15 +127,15 @@ const answer = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("AI judge: semantic grading + hybrid score", () => {
-  it("gives transferable credit, blends 50 / 50 with the holistic score and keeps the summary", async () => {
+  it("gives transferable credit, blends 75 / 25 with the holistic score and keeps the summary", async () => {
     replies = [answer()];
     const j = await withAiScope(() => judgeCandidate(sj, rubric, bq));
     assert.ok(isAiEngine(j.engine), j.engine);
     const r = j.result;
     assert.equal(r.dimensions.skills!.items!.find((i) => i.item === "Snowflake")!.level, "TRANSFERABLE");
     assert.equal(r.holisticScore, 88);
-    assert.equal(r.total, Math.round(0.5 * r.rubricScore + 0.5 * 88) === r.total ? r.total : Math.round(0.5 * r.rubricScore + 0.5 * 88), "total is the 50/50 blend");
-    assert.ok(Math.abs(r.total - (0.5 * r.rubricScore + 0.5 * 88)) <= 1);
+    assert.equal(r.total, Math.round(0.75 * r.rubricScore + 0.25 * 88) === r.total ? r.total : Math.round(0.75 * r.rubricScore + 0.25 * 88), "total is the 75/25 blend");
+    assert.ok(Math.abs(r.total - (0.75 * r.rubricScore + 0.25 * 88)) <= 1);
     assert.match(r.recruiterSummary, /same work as Snowflake/);
     assert.equal(j.summary, r.recruiterSummary);
     assert.ok(r.total >= 75, `${r.total}`);

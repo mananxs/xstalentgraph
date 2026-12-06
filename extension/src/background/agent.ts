@@ -1,5 +1,4 @@
-import { attemptsFor, candidateParams, flattenToText, hasCandidateParams, htmlToText, humanDelay, listingToCards, type GwAttempt, type GwIds } from "../shared/gateway";
-import { DEFAULT_SETTINGS, K, type ActiveJob, type AgentRun, type AgentRunState, type Config, type FieldVerdict, type JobSummary, type ProfileSnapshot, type SearchFill, type Settings } from "../shared/types";
+import { K, type ActiveJob, type AgentRun, type AgentRunState, type Config, type FieldVerdict, type JobSummary, type ProfileSnapshot, type SearchFill } from "../shared/types";
 import { toActive } from "../sidepanel/searchParams";
 
 /**
@@ -22,8 +21,6 @@ export interface AgentDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Extension version reported to the platform. */
   version?: string;
-  /** Time limit of the heartbeat call (default 20 s). Tests shorten it. */
-  heartbeatTimeoutMs?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -50,8 +47,7 @@ interface RetrievalState {
   returnUrl: string | null;
 }
 
-export const AGENT = { activeJobAt: "agent.activeJobAt", run: "agent.run", deviceId: "agent.deviceId", processed: "agent.processed", outbox: "agent.outbox", tab: "agent.tabId", status: "agent.status", retrieval: "agent.retrieval", unlock: "agent.unlock", gwDiag: "agent.gwDiag", backoff: "agent.backoffUntil", similarAt: "agent.similarAt" } as const;
-const GW_LEARN_KEY = "gw.learn";
+export const AGENT = { activeJobAt: "agent.activeJobAt", run: "agent.run", deviceId: "agent.deviceId", processed: "agent.processed", outbox: "agent.outbox", tab: "agent.tabId", status: "agent.status", retrieval: "agent.retrieval" } as const;
 const RESDEX = "https://resdex.naukri.com/";
 const MAX_PROCESSED = 200;
 
@@ -71,10 +67,7 @@ export function createAgent(deps: AgentDeps) {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const version = deps.version ?? "2.0.0";
   let ticking = false;
-  let tickStartedAt = 0;
   let lastTickAt = 0;
-  let unlocking = false;
-  let analyzing = false;
 
   /* ───────────── storage helpers ───────────── */
   const get = async <T>(key: string): Promise<T | undefined> => ((await c.storage.local.get(key))[key] as T | undefined);
@@ -94,24 +87,18 @@ export function createAgent(deps: AgentDeps) {
 
   /* ───────────── platform calls ───────────── */
   class Unauthorized extends Error {}
-  /** Every platform call has a time limit: a hung request used to freeze the whole agent (the heartbeat waited for it forever). */
-  async function api<T>(path: string, body?: unknown, formData?: FormData, timeoutMs = formData ? 90_000 : 30_000): Promise<T> {
+  async function api<T>(path: string, body?: unknown, formData?: FormData): Promise<T> {
     const cfg = await get<Config>(K.config);
     if (!cfg?.baseUrl || !cfg.apiKey) throw new Unauthorized("Not logged in to XS-Hunt.");
     let res: Response;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       res = await deps.fetch(`${cfg.baseUrl.replace(/\/+$/, "")}/api/extension${path}`, {
         method: body === undefined && !formData ? "GET" : "POST",
         headers: { Authorization: `Bearer ${cfg.apiKey}`, ...(formData ? {} : { "Content-Type": "application/json" }) },
         body: formData ?? (body === undefined ? undefined : JSON.stringify(body)),
-        signal: ctl.signal,
       });
-    } catch (e) {
-      throw new Error(ctl.signal.aborted ? `${cfg.baseUrl} did not answer in ${Math.round(timeoutMs / 1000)} s.` : `Cannot reach ${cfg.baseUrl}.`);
-    } finally {
-      clearTimeout(timer);
+    } catch {
+      throw new Error(`Cannot reach ${cfg.baseUrl}.`);
     }
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (res.status === 401) throw new Unauthorized(data.error ?? "Session expired.");
@@ -137,7 +124,16 @@ export function createAgent(deps: AgentDeps) {
   async function ensureTab(): Promise<number> {
     const existing = await findTab();
     if (existing) return existing;
-    const tab = await c.tabs.create({ url: RESDEX, active: false });
+    // Its own small window, NOT focused: a tab in a background tab strip is throttled by Chrome (timers once a minute after a few minutes), a
+    // window of its own that is merely behind other windows keeps running at normal speed, so sourcing is not slowed down.
+    let tab: chrome.tabs.Tab | undefined;
+    try {
+      const win = await c.windows?.create({ url: RESDEX, focused: false, state: "normal", width: 1100, height: 800 });
+      tab = win?.tabs?.[0];
+    } catch {
+      tab = undefined;
+    }
+    tab ??= await c.tabs.create({ url: RESDEX, active: false });
     await waitComplete(tab.id!);
     await set(AGENT.tab, tab.id);
     return tab.id!;
@@ -157,7 +153,7 @@ export function createAgent(deps: AgentDeps) {
       return (await c.tabs.sendMessage(tabId, msg)) as T;
     } catch (e) {
       if (retried) throw e;
-      await c.scripting.executeScript({ target: { tabId }, files: ["content.js", "agent.js", "gateway.js"] }).catch(() => {});
+      await c.scripting.executeScript({ target: { tabId }, files: ["content.js", "agent.js"] }).catch(() => {});
       await sleep(400);
       return ask<T>(tabId, msg, true);
     }
@@ -247,7 +243,17 @@ export function createAgent(deps: AgentDeps) {
         const filled = Object.fromEntries((report.fields ?? []).map((f) => [f.key, f.status]));
         const verify = await ask<{ ok?: boolean; fields?: Record<string, FieldVerdict> }>(tabId, { type: "AGENT_VERIFY_FILTERS", fill, filled });
         if (!verify?.fields) return { status: "failed", error: "The filters were typed but could not be read back, so they are not confirmed." };
-        return { status: "done", fields: verify.fields };
+        if (p.submit !== true) return { status: "done", fields: verify.fields };
+        // Automatic sourcing: only a CONFIRMED form is submitted, and never into a login page or a security check.
+        const before = await sessionNow();
+        if (before.state !== "signed_in") return { status: "failed", error: `Naukri is not ready (${before.state.replace("_", " ")}). Sign in to Resdex or solve the security check yourself, then start again.` };
+        const click = await ask<{ ok?: boolean; error?: string }>(tabId, { type: "AGENT_SUBMIT_SEARCH" }).catch(() => null);
+        if (!click?.ok) return { status: "done", fields: verify.fields, submitted: false };
+        const cards = await waitForCards(tabId, 45_000);
+        const after = await sessionNow();
+        if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `Naukri stopped the search (${after.state.replace("_", " ")}). Solve it yourself on the Resdex tab, then start again.` };
+        if (cards === 0) return { status: "failed", error: "The search ran but no candidate cards appeared. Check the filters on the Resdex tab." };
+        return { status: "done", fields: verify.fields, submitted: true, cards };
       }
       case "start_sourcing":
       case "resume_sourcing": {
@@ -271,9 +277,73 @@ export function createAgent(deps: AgentDeps) {
         return { status: "done", state: "stopped" };
       case "retrieve_profiles":
         return retrieve(cmd);
+      case "resolve_profile":
+        return resolveProfile(cmd);
       default:
         return { status: "failed", error: `Unknown command ${cmd.type}` };
     }
+  }
+
+  /** Waits (up to timeoutMs) for result cards to show up on the Resdex page; 0 when none did. Tolerates the page navigating meanwhile. */
+  async function waitForCards(tabId: number, timeoutMs: number): Promise<number> {
+    const start = now();
+    while (now() - start < timeoutMs) {
+      await sleep(1500);
+      const r = await ask<{ cards?: unknown[] }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
+      if (r?.cards && r.cards.length > 0) return r.cards.length;
+    }
+    return 0;
+  }
+
+  /* ───────────── recovering an expired profile link ───────────── */
+  interface RecoverPayload { name?: string | null; headline?: string | null; expYears?: number | null; refs?: Record<string, string> }
+  const normName = (s: string) => s.toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  /** The experience a card shows ("7y 3m", "7 Yrs"), in years; null when it shows none. */
+  const cardYears = (text: string): number | null => {
+    const m = /(\d{1,2})\s*(?:y|yrs?|years?)\b(?:\s*(\d{1,2})\s*(?:m|mos?|months?)\b)?/i.exec(text);
+    return m ? Number(m[1]) + (m[2] ? Number(m[2]) / 12 : 0) : null;
+  };
+  /** Is this card the SAME person as the saved candidate? Name, company (when known) and experience (within a year) must agree; a differing Naukri id vetoes it. */
+  function cardIsCandidate(card: { rawText: string; profileUrl: string | null }, who: RecoverPayload): boolean {
+    const text = ` ${normName(card.rawText)} `;
+    const parts = normName(who.name ?? "").split(" ").filter((w) => w.length >= 2);
+    if (!parts.length || parts.some((w) => !text.includes(` ${w} `) && !text.includes(` ${w}`))) return false;
+    const company = normName(/ at (.+)$/i.exec(who.headline ?? "")?.[1] ?? "");
+    if (company.length >= 4) {
+      const words = company.split(" ").filter((w) => w.length >= 3);
+      if (words.length && !words.some((w) => text.includes(w))) return false;
+    }
+    const years = cardYears(card.rawText);
+    if (typeof who.expYears === "number" && who.expYears >= 0 && years !== null && Math.abs(years - who.expYears) > 1) return false;
+    if (who.refs?.resId && card.profileUrl) {
+      try {
+        const id = new URL(card.profileUrl).searchParams.get("resId") ?? new URL(card.profileUrl).searchParams.get("resid");
+        if (id && id !== who.refs.resId) return false;
+      } catch { /* not a URL */ }
+    }
+    return true;
+  }
+
+  async function resolveProfile(cmd: Command): Promise<Json> {
+    const who = cmd.payload as RecoverPayload;
+    if (!who.name || normName(who.name).length < 4) return { status: "failed", error: "The candidate's name is not known well enough to search for." };
+    const s = await sessionNow();
+    if (s.state !== "signed_in") return { status: "failed", error: `Naukri is not ready (${s.state.replace("_", " ")}). Sign in to Resdex or solve the security check yourself.` };
+    const tabId = await ensureTab();
+    // A search by name does not open any profile, so it should use no view credit. The page is left on the results.
+    const fill: SearchFill = { booleanQuery: `"${who.name.replace(/"/g, "")}"`, minExp: null, maxExp: null, locations: [], useBoolean: true };
+    const report = await ask<{ ok?: boolean; error?: string }>(tabId, { type: "FILL_RESDEX_SEARCH", fields: fill });
+    if (!report || report.ok === false) return { status: "failed", error: report?.error ?? "Resdex did not accept the search." };
+    await sleep(600);
+    const click = await ask<{ ok?: boolean }>(tabId, { type: "AGENT_SUBMIT_SEARCH" }).catch(() => null);
+    if (!click?.ok) return { status: "failed", error: "The Search button was not found. Search for the candidate on Resdex yourself and paste the link in XS-Hunt." };
+    const n = await waitForCards(tabId, 40_000);
+    if (n === 0) return { status: "done", found: false };
+    const read = await ask<{ cards?: Array<{ rawText: string; profileUrl: string | null }> }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
+    const matches = (read?.cards ?? []).filter((card) => card.profileUrl && cardIsCandidate(card, who));
+    // Exactly one verified card, or nothing: with two equally good cards the link could point at the wrong person.
+    if (matches.length !== 1) return { status: "done", found: false, ...(matches.length > 1 ? { error: "More than one candidate matched, so none was chosen." } : {}) };
+    return { status: "done", found: true, url: matches[0]!.profileUrl };
   }
 
   /* ───────────── credit-gated profile / CV retrieval ───────────── */
@@ -331,199 +401,8 @@ export function createAgent(deps: AgentDeps) {
     const bytes = Uint8Array.from(atob(got.base64), (ch) => ch.charCodeAt(0));
     const fd = new FormData();
     fd.append("file", new File([bytes], got.name ?? "cv.pdf", { type: got.mime }));
-    fd.append("jobId", jobId); // the platform scores the CV against this job
     await api(`/candidates/${saved.candidate.id}/resume`, undefined, fd);
     return { requestId: item.id, status: "done" };
-  }
-
-  /* ───────────── gateway calls (made inside the Resdex tab, with its own session) ───────────── */
-  interface GwReply { ok: boolean; status: number; contentType: string; text?: string; base64?: string; problem?: "session" | "rate" | null; error?: string }
-  const settingsNow = async (): Promise<Settings> => ({ ...DEFAULT_SETTINGS, ...((await get<Partial<Settings>>(K.settings)) ?? {}) });
-
-  /** The last direct calls and what Naukri answered, so a refusal is visible instead of silent (agent.gwDiag). */
-  async function diag(kind: string, status: number, note = "") {
-    const list = (await get<Array<{ kind: string; status: number; at: number; note: string }>>(AGENT.gwDiag)) ?? [];
-    await set(AGENT.gwDiag, [{ kind, status, at: now(), note }, ...list].slice(0, 12));
-  }
-  async function learnedIds(tabId: number): Promise<GwIds | null> {
-    const l = await get<{ ids?: GwIds }>(GW_LEARN_KEY);
-    if (l?.ids) return l.ids;
-    const r = await ask<{ ids?: GwIds | null }>(tabId, { type: "GW_IDS" }).catch(() => null);
-    return r?.ids ?? null;
-  }
-  /** The attempts of one call in order; the first accepted reply wins. A session / rate problem ends everything at once. */
-  async function gwTry(tabId: number, kind: string, attempts: GwAttempt[], as: "text" | "base64"): Promise<{ reply?: GwReply; problem?: "session" | "rate" }> {
-    for (const a of attempts) {
-      const reply = await ask<GwReply>(tabId, { type: "GW_FETCH", ...a, as }).catch((e) => ({ ok: false, status: 0, contentType: "", error: (e as Error).message }) as GwReply);
-      await diag(kind, reply.status, reply.error ?? a.method);
-      if (reply.problem) return { problem: reply.problem };
-      if (reply.ok) return { reply };
-      await sleep(500 + Math.random() * 700);
-    }
-    return {};
-  }
-  const backoffFor = (problem: "session" | "rate") => (problem === "rate" ? 6 * 3600_000 : 30 * 60_000);
-
-  /* ───────────── credit-gated unlock: open the profile, download + score the CV ───────────── */
-  interface UnlockItem { unlockId: string; candidateId: string; name: string | null; profileUrl: string | null; naukriId: string | null; score: number }
-  interface UnlockOutcome { status: "done" | "partial" | "failed" | "unavailable"; creditSpent: boolean; reason?: string; stop?: "session" | "rate" }
-
-  /** Direct route: Resdex's own gateway calls from the Resdex tab. null = not possible for this candidate (the page-driven route takes over). */
-  async function openDirect(jobId: string, item: UnlockItem): Promise<UnlockOutcome | null> {
-    const params = candidateParams(item.profileUrl);
-    if (!hasCandidateParams(params)) return null;
-    const tabId = await ensureTab();
-    const ids = await learnedIds(tabId);
-    if (!ids) return null;
-    const profile = await gwTry(tabId, "profile", attemptsFor("profile", ids, params, now()), "text");
-    if (profile.problem) return { status: "failed", creditSpent: false, reason: `Naukri said: ${profile.problem}.`, stop: profile.problem };
-    const body = profile.reply?.text ?? "";
-    if (!profile.reply || body.trim().length < 50) return null; // not accepted: nothing was opened, use the fallback
-    // From here the profile was opened (a credit may be spent): whatever fails next, the outcome is at least "partial".
-    let profileText: string;
-    try {
-      profileText = flattenToText(JSON.parse(body));
-    } catch {
-      profileText = htmlToText(body);
-    }
-    await sleep(700 + Math.random() * 900);
-    const cv = await gwTry(tabId, "htmlcv", attemptsFor("htmlcv", ids, params, now()), "text");
-    const cvText = cv.reply?.text ? htmlToText(cv.reply.text) : "";
-    const rawText = [item.name, profileText, cvText && `CV (HTML):\n${cvText}`].filter(Boolean).join("\n\n").slice(0, 55_000);
-    if (rawText.length >= 80) await api("/agent/profile-text", { jobId, candidateId: item.candidateId, rawText }).catch(() => null);
-    if (cv.problem) return { status: "partial", creditSpent: true, reason: `Profile read. Naukri said: ${cv.problem}.`, stop: cv.problem };
-    await sleep(700 + Math.random() * 900);
-    const file = await gwTry(tabId, "resume", attemptsFor("resume", ids, params, now()).slice(0, 1), "base64");
-    if (file.problem) return { status: "partial", creditSpent: true, reason: `Profile read. Naukri said: ${file.problem}.`, stop: file.problem };
-    if (!file.reply?.base64) return { status: "partial", creditSpent: true, reason: "Profile read; the CV file was not returned." };
-    try {
-      const bytes = Uint8Array.from(atob(file.reply.base64), (ch) => ch.charCodeAt(0));
-      const fd = new FormData();
-      fd.append("file", new File([bytes], "cv", { type: file.reply.contentType.split(";")[0] || "application/pdf" }));
-      fd.append("jobId", jobId);
-      await api(`/candidates/${item.candidateId}/resume`, undefined, fd);
-      return { status: "done", creditSpent: true };
-    } catch (e) {
-      return { status: "partial", creditSpent: true, reason: `Profile read; the CV was not saved: ${(e as Error).message.slice(0, 160)}` };
-    }
-  }
-
-  /** Fallback route: open the profile page in the Resdex tab like a person would, read it and fetch the CV link on it. */
-  async function openByPage(jobId: string, item: UnlockItem): Promise<UnlockOutcome> {
-    const tabId = await ensureTab();
-    const tab = await c.tabs.get(tabId).catch(() => null);
-    const back = tab?.url ?? null;
-    try {
-      const r = await retrieveOne(tabId, jobId, { id: item.unlockId, candidateId: item.candidateId, name: item.name, profileUrl: item.profileUrl });
-      const stop = r.reason && /session|captcha|signed/i.test(r.reason) ? ("session" as const) : undefined;
-      return { status: r.status, creditSpent: r.status === "done" || r.status === "partial", ...(r.reason ? { reason: r.reason } : {}), ...(stop ? { stop } : {}) };
-    } finally {
-      if (back) await c.tabs.update(tabId, { url: back }).catch(() => null);
-    }
-  }
-
-  async function openOne(jobId: string, item: UnlockItem): Promise<UnlockOutcome> {
-    const direct = await openDirect(jobId, item).catch((e) => ({ status: "failed", creditSpent: false, reason: (e as Error).message.slice(0, 200) }) as UnlockOutcome);
-    if (direct) return direct;
-    return openByPage(jobId, item);
-  }
-
-  async function unlockLoop(jobId: string) {
-    let handled = 0;
-    while (handled < 5) {
-      const cfg = await settingsNow();
-      if (!cfg.autoOpen) break;
-      const q = await api<{ items: UnlockItem[]; usage: { used: number; cap: number; remaining: number; minScore: number; resetsAt: string } }>("/agent/unlock-queue", { jobId, limit: 1 });
-      await set(AGENT.unlock, { at: now(), usage: q.usage, note: q.items.length ? `Opening ${q.items[0]!.name ?? "a candidate"} (${q.items[0]!.score}%)` : q.usage.remaining === 0 ? `Daily limit reached (${q.usage.cap}); resets tomorrow.` : `No candidate above ${q.usage.minScore}% waiting.` });
-      const item = q.items[0];
-      if (!item) break;
-      let out: UnlockOutcome;
-      try {
-        out = await openOne(jobId, item);
-      } catch (e) {
-        out = { status: "failed", creditSpent: false, reason: (e as Error).message.slice(0, 300) };
-      }
-      await api("/agent/unlock-result", { unlockId: item.unlockId, status: out.status, creditSpent: out.creditSpent, reason: out.reason ?? null }).catch(() => null);
-      await patchStatus({ note: `Opened ${item.name ?? "a candidate"}: ${out.status}${out.reason ? ` (${out.reason.slice(0, 80)})` : ""}` });
-      handled += 1;
-      if (out.stop) {
-        await set(AGENT.backoff, now() + backoffFor(out.stop));
-        await set(AGENT.unlock, { at: now(), note: out.stop === "rate" ? "Naukri asked to slow down: paused for 6 hours." : "Naukri session problem: paused for 30 minutes. Sign in to Resdex." });
-        break;
-      }
-      await sleep(humanDelay()); // a person opens one profile at a time, with pauses
-    }
-  }
-
-  /** Starts the unlock worker in the background (never awaited by the heartbeat). One at a time; none during a back-off or without a signed-in Resdex session. */
-  function maybeUnlock(session: string) {
-    if (unlocking || session !== "signed_in") return;
-    unlocking = true;
-    void (async () => {
-      try {
-        if (!(await settingsNow()).autoOpen) return;
-        const job = await get<ActiveJob>(K.activeJob);
-        const until = (await get<number>(AGENT.backoff)) ?? 0;
-        if (!job || now() < until) return;
-        await unlockLoop(job.id);
-      } catch (e) {
-        if (!(e instanceof Unauthorized)) await set(AGENT.unlock, { at: now(), note: `Unlock paused: ${(e as Error).message.slice(0, 120)}` });
-      } finally {
-        unlocking = false;
-      }
-    })();
-  }
-
-  /** EXPERIMENTAL: profiles similar to the job's best candidates, asked from Naukri's own similar-CV call, added to the job. At most once per 30 minutes. */
-  function maybeSimilar(session: string) {
-    if (session !== "signed_in") return;
-    void (async () => {
-      try {
-        if (!(await settingsNow()).similarExpand) return;
-        const job = await get<ActiveJob>(K.activeJob);
-        const last = (await get<number>(AGENT.similarAt)) ?? 0;
-        const until = (await get<number>(AGENT.backoff)) ?? 0;
-        if (!job || now() - last < 30 * 60_000 || now() < until) return;
-        await set(AGENT.similarAt, now());
-        const { items } = await api<{ items: Array<{ candidateId: string; name: string | null; profileUrl: string | null }> }>("/agent/seeds", { jobId: job.id, limit: 2 });
-        const tabId = await ensureTab();
-        const ids = await learnedIds(tabId);
-        if (!ids) return;
-        for (const seed of items) {
-          const params = candidateParams(seed.profileUrl);
-          if (!hasCandidateParams(params)) continue;
-          const r = await gwTry(tabId, "simcv", attemptsFor("simcv", ids, params, now()), "text");
-          if (r.problem) { await set(AGENT.backoff, now() + backoffFor(r.problem)); return; }
-          if (r.reply?.text) {
-            let cards: Array<{ rawText: string; profileUrl?: string }> = [];
-            try { cards = listingToCards(JSON.parse(r.reply.text)); } catch { /* not JSON */ }
-            if (cards.length) await autoCapture(job.id, cards);
-          }
-          await sleep(humanDelay());
-        }
-      } catch {
-        /* experimental: never disturb the heartbeat */
-      }
-    })();
-  }
-
-  /** Scores the waiting candidates in the background, in its own loop, so a slow AI call can never hold up the heartbeat. */
-  function drainAnalysis() {
-    if (analyzing) return;
-    analyzing = true;
-    void (async () => {
-      try {
-        for (let i = 0; i < 8; i++) {
-          const r = await api<{ remaining: number; processed: number }>("/agent/analyze", {}, undefined, 75_000);
-          if (!r.remaining || r.processed === 0) break;
-          await sleep(400);
-        }
-      } catch {
-        /* the next heartbeat starts it again */
-      } finally {
-        analyzing = false;
-      }
-    })();
   }
 
   /* ───────────── reconciling the desired run state ───────────── */
@@ -549,20 +428,17 @@ export function createAgent(deps: AgentDeps) {
 
   /* ───────────── the tick ───────────── */
   async function tick(force = false): Promise<void> {
-    // A tick that has been running for over two minutes is stuck (a hung call): let a new one start.
-    if (ticking && now() - tickStartedAt > 120_000) ticking = false;
     if (ticking || (!force && now() - lastTickAt < 8000)) return;
     ticking = true;
     lastTickAt = now();
-    tickStartedAt = now();
     try {
       const cfg = await get<Config>(K.config);
       if (!cfg?.apiKey) return;
       const s = await sessionNow();
       await flushOutbox().catch(() => {});
-      let hb: { commands: Command[]; tasks: Array<{ id: string; sourcingState: string }>; activeJob?: (Json & { at: string }) | null; ai?: { remaining: number; processed: number } | null };
+      let hb: { commands: Command[]; tasks: Array<{ id: string; sourcingState: string }>; activeJob?: (Json & { at: string }) | null};
       try {
-        hb = await api("/agent/heartbeat", { deviceId: await deviceId(), version, activeJobAt: (await get<string>(AGENT.activeJobAt)) ?? undefined, naukri: { state: s.state === "unknown" ? "unknown" : s.state, tabOpen: s.tabId !== null } }, undefined, deps.heartbeatTimeoutMs ?? 20_000);
+        hb = await api("/agent/heartbeat", { deviceId: await deviceId(), version, activeJobAt: (await get<string>(AGENT.activeJobAt)) ?? undefined, naukri: { state: s.state === "unknown" ? "unknown" : s.state, tabOpen: s.tabId !== null } });
       } catch (e) {
         await patchStatus({ connected: false, error: (e as Error).message, naukri: s.state });
         return;
@@ -597,10 +473,6 @@ export function createAgent(deps: AgentDeps) {
       }
       await reconcile(hb.tasks ?? []);
       await keepRunnerAlive();
-      // Background work, each on its own: none of it can delay the next heartbeat.
-      if (hb.ai && hb.ai.remaining > 0) drainAnalysis();
-      maybeUnlock(s.state);
-      maybeSimilar(s.state);
       const after = (await get<AgentRun>(AGENT.run)) ?? null;
       await patchStatus({ run: after, taskId: after?.taskId ?? null });
     } finally {

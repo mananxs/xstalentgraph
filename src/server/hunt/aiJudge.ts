@@ -290,7 +290,7 @@ const cache = new Map<string, Judged>();
 
 /**
  * Scores one candidate. The model grades every requirement DIRECT / TRANSFERABLE / IMPLICIT / MISSING and judges the other dimensions from the
- * candidate's own text (your AI key first, the platform's second); the number is the rubric-weighted score, blended 50 / 50 with the model's
+ * candidate's own text (your AI key first, the platform's second); the number is the rubric-weighted score, blended 75 / 25 with the model's
  * holistic recruiter score. If no AI is available, or its answer cannot be trusted, the offline rule engine's result is returned instead and
  * labelled as such. Never throws.
  */

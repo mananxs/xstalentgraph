@@ -16,12 +16,8 @@ export interface Settings {
   autoSend: boolean;
   /** On a LinkedIn profile that is in the job's top list, capture it automatically once the page has loaded (still capped per day). */
   linkedinAuto: boolean;
-  /** Open the full profile and download the CV of top matches (score above the platform's threshold) by itself. May spend a Naukri view credit each; the platform caps it per day (AUTO_OPEN_DAILY_CAP) and once per candidate per job. */
-  autoOpen: boolean;
-  /** EXPERIMENTAL: ask Naukri for profiles similar to the job's best candidates and add them to the job (needs Resdex's own calls to work). */
-  similarExpand: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true, linkedinAuto: true, autoOpen: true, similarExpand: false };
+export const DEFAULT_SETTINGS: Settings = { analyzedOnly: false, autoSync: true, scoring: false, autoSend: true, linkedinAuto: true };
 
 
 /** Everything the recruiter can set on the Resdex search page. Mirrors the server's SearchStateZ. */
@@ -410,6 +406,9 @@ export type PanelToBg =
   | { type: "FOCUS_CARD"; tabId: number; domId: string }
   | { type: "LINKEDIN_QUEUE"; refresh?: boolean }
   | { type: "AGENT_TICK" }
+  | { type: "RESUME_ATTACH"; id: string; candidateId: string; jobId: string; fileBase64?: string; refetch?: boolean }
+  | { type: "RESUME_RECHECK"; id: string }
+  | { type: "RESUME_DISMISS"; id: string }
   | { type: "ENSURE_CONTENT"; tabId: number };
 
 export type BgToContent =

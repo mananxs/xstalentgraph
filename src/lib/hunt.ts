@@ -31,10 +31,10 @@ export interface CandidateRow {
   sources: string[];
   avatarUrl: string | null;
   /** Profile addresses on the platforms the person was found on (LinkedIn, Naukri, ...). Open in a new tab. */
-  links: Array<{ source: string; url: string }>;
+  links: Array<{ source: string; url: string; state?: "ok" | "stale" | "expired" }>;
   score: number | null;
   aiScore: number | null;
-  /** Score of the CV against the job (older rows and candidates without a scored CV: absent / null). `score` is the profile / card score. */
+  /** Resume Match Score (independent of the profile score). Absent / null on older rows and before a resume was scored. */
   resumeScore?: number | null;
   resumeTier?: string | null;
   tier: Tier | null;
@@ -98,10 +98,10 @@ export interface Evaluation {
   createdAt: string;
 }
 export interface MatchDetail {
-  links?: Array<{ source: string; url: string }>;
+  links?: Array<{ source: string; url: string; state?: "ok" | "stale" | "expired" }>;
   match: { id: string; stage: string; rejectionReason: string | null; shortlisted: boolean; aiScore: number | null; resumeScore?: number | null; resumeTier?: string | null; overrideScore: number | null; overrideTier: string | null; overrideReason: string | null; overrideAt: string | null; job: { id: string; title: string }; candidate: { id: string; name: string | null; headline: string | null; primarySource: string; sources: string[] } };
   evaluation: Evaluation | null;
-  /** The CV scored against the job, next to the profile evaluation. Absent / null when no CV was scored (and on older servers). */
+  /** The resume scored against the job, next to the profile evaluation. Absent / null before a resume was scored (and on older servers). */
   resumeEvaluation?: Evaluation | null;
   history: Array<{ id: string; total: number; tier: Tier; rubricVersion: number; evidenceCoverage: number; engine: string; basis?: string; createdAt: string }>;
   notes: Array<{ id: string; body: string; createdAt: string }>;
@@ -123,7 +123,7 @@ export type RunState = "idle" | "running" | "paused" | "stopped" | "completed";
 export interface TaskView {
   id: string; jobId: string; status: string; sourcingState: RunState; aiState: RunState;
   filters: SearchFilters; filterReport: Record<string, { status: FieldStatus; detail?: string }>; configured: string[]; filtersAppliedAt: string | null;
-  limits: { maxPages: number; maxCandidates: number; delaySeconds: number }; rubricVersion: number | null;
+  limits: { maxPages: number; maxCandidates: number; delaySeconds: number; auto?: boolean }; rubricVersion: number | null;
   counters: { pagesDone: number; captured: number; duplicates: number; analyzed: number; failed: number; aiPending: number; aiFailed: number };
   lastError: string | null;
   events: Array<{ id: string; kind: string; message: string; at: string }>;
@@ -134,6 +134,20 @@ export interface ConnectionView { connected: boolean; state: "connected" | "disc
 
 const send = <T,>(method: string, path: string, json?: unknown) => request<T>(path, { method, ...(json === undefined ? {} : { body: JSON.stringify(json) }) });
 
+export interface ProfileLinkReply {
+  hasNaukri: boolean;
+  ok?: boolean;
+  state?: "ok" | "stale" | "expired";
+  url?: string | null;
+  originalUrl?: string | null;
+  refs?: Record<string, string>;
+  name?: string | null;
+  verified?: boolean;
+  commandId?: string;
+  extension?: { connected: boolean; naukri: string };
+  command?: { status: string; result: { error?: string; status?: string } | null } | null;
+}
+
 export const hunt = {
   connection: () => request<ConnectionView>("/api/hunt/connection"),
   candidates: (jobId: string, q: { source?: string; stage?: string; tier?: string; q?: string; sort?: string; limit?: number } = {}) => {
@@ -142,6 +156,8 @@ export const hunt = {
   },
   match: (id: string) => request<MatchDetail>(`/api/matches/${id}`),
   act: (id: string, body: Record<string, unknown>) => send<{ ok: boolean }>("PATCH", `/api/matches/${id}`, body),
+  /** The Naukri "View Profile" safety net: check the saved link, recover it through the extension, save a pasted replacement, or report it expired. */
+  profileLink: (id: string, body: { action: "check" | "recover" | "expired" } | { action: "status"; commandId?: string } | { action: "set"; url: string }) => send<ProfileLinkReply>("POST", `/api/matches/${id}/profile-link`, body),
   compare: (jobId: string, ids: string[]) => request<{ job: { id: string; title: string }; candidates: Array<CandidateRow & { dimensions: Record<string, DimensionResult>; skills: string[]; certifications: string[] | null }> }>(`/api/jobs/${jobId}/compare?ids=${ids.join(",")}`),
   rubric: (jobId: string) => request<{ version: number; rubric: RubricData; versions: Array<{ id: string; version: number; notes: string | null; createdAt: string }> }>(`/api/jobs/${jobId}/rubric`),
   saveRubric: (jobId: string, rubric: RubricData, notes: string, rescore: boolean) => send<{ version: number; rescored: number | null }>("PUT", `/api/jobs/${jobId}/rubric`, { rubric, notes, rescore }),
@@ -149,6 +165,8 @@ export const hunt = {
   newTask: (jobId: string, body: Record<string, unknown> = {}) => send<{ task: TaskView }>("POST", `/api/jobs/${jobId}/hunt/tasks`, body),
   taskById: (id: string) => request<{ task: TaskView }>(`/api/hunt/tasks/${id}`),
   saveTask: (id: string, body: { filters?: SearchFilters; limits?: TaskView["limits"] }) => send<{ task: TaskView }>("PATCH", `/api/hunt/tasks/${id}`, body),
+  /** Automatic sourcing: fill the Resdex search from the JD, run it and start sourcing, with no manual Boolean entry. */
+  auto: (id: string) => send<{ taskId: string }>("POST", `/api/hunt/tasks/${id}/auto`, {}),
   command: (id: string, type: "check_session" | "apply_filters") => send<{ command: { id: string } }>("POST", `/api/hunt/tasks/${id}/commands`, { type }),
   sourcing: (id: string, action: "start" | "pause" | "resume" | "stop", skipFilters = false) => send<{ state: RunState }>("POST", `/api/hunt/tasks/${id}/sourcing`, { action, skipFilters }),
   ai: (id: string, action: "start" | "pause" | "resume" | "stop") => send<{ state: RunState }>("POST", `/api/hunt/tasks/${id}/ai`, { action }),
@@ -162,7 +180,7 @@ export const hunt = {
   },
   talentPool: (q: { q?: string; source?: string; offset?: number }) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
-    return request<{ total: number; candidates: Array<{ id: string; links?: Array<{ source: string; url: string }>; name: string; headline: string | null; location: string | null; experienceYears: number | null; primarySource: string; sources: string[]; skills: string[]; hasResume: boolean; jobs: Array<{ matchId: string; jobId: string; jobTitle: string; score: number | null; tier: Tier | null; stage: string }> }> }>(`/api/talent-pool?${p}`);
+    return request<{ total: number; candidates: Array<{ id: string; links?: Array<{ source: string; url: string; state?: "ok" | "stale" | "expired" }>; name: string; headline: string | null; location: string | null; experienceYears: number | null; primarySource: string; sources: string[]; skills: string[]; hasResume: boolean; jobs: Array<{ matchId: string; jobId: string; jobTitle: string; score: number | null; tier: Tier | null; stage: string }> }> }>(`/api/talent-pool?${p}`);
   },
   team: () => request<{ me: { id: string; role: string }; members: Array<{ id: string; email: string; name: string; role: string; createdAt: string; canSignIn: boolean; google: boolean; lastLoginAt: string | null; extensionKeys: number; jobs: number; candidates: number; extensionOnline: boolean }> }>("/api/team"),
   addMember: (body: { email: string; name?: string; password?: string; role: string }) => send<{ member: { id: string } }>("POST", "/api/team", body),

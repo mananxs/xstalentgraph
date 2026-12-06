@@ -23,6 +23,7 @@ import {
 } from "../shared/types";
 import { resultMatchesCard } from "../shared/util";
 import { createAgent } from "./agent";
+import { createResumeInbox } from "./resumes";
 
 /**
  * Stateless router. Nothing lives in module variables (the MV3 worker is killed at will):
@@ -33,6 +34,12 @@ import { createAgent } from "./agent";
 
 /** XS-Hunt agent: heartbeat + commands from the platform. See agent.ts. */
 const agent = createAgent({ chrome, fetch: (...a) => fetch(...a), version: chrome.runtime.getManifest().version });
+/** Naukri resume downloads (Naukri_Name[3y_5m].pdf): identified, verified and offered for attachment. See resumes.ts. */
+const resumes = createResumeInbox({ chrome, fetch: (...a) => fetch(...a) });
+chrome.downloads?.onChanged.addListener((delta) => {
+  if (delta.state?.current !== "complete") return;
+  chrome.downloads.search({ id: delta.id }).then(([item]) => item && resumes.onDownloaded(item)).catch(() => {});
+});
 const ensureAlarm = () => chrome.alarms?.create("xs-hunt-tick", { periodInMinutes: 0.5, delayInMinutes: 0.1 });
 chrome.alarms?.onAlarm.addListener((a) => a.name === "xs-hunt-tick" && void agent.tick(true).catch(() => {}));
 ensureAlarm();
@@ -222,6 +229,13 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
       return linkedinQueueForPanel(Boolean(msg.refresh));
     case "AGENT_TICK":
       void agent.tick().catch(() => {});
+      return null;
+    case "RESUME_ATTACH":
+      return resumes.attach(msg.id, { candidateId: msg.candidateId, jobId: msg.jobId, fileBase64: msg.fileBase64, refetch: msg.refetch });
+    case "RESUME_RECHECK":
+      return resumes.recheck(msg.id);
+    case "RESUME_DISMISS":
+      await resumes.dismiss(msg.id);
       return null;
     case "AGENT_CAPTURE":
       return agent.capture(msg.taskId, msg.page, msg.cards);

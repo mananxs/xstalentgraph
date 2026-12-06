@@ -43,17 +43,11 @@ export async function POST(request: Request): Promise<Response> {
       : [];
 
     // Advance one running AI queue a little (bounded), so analysis proceeds while the browser is connected even if no page is open.
-    // A heartbeat must answer FAST: a slow AI call here used to hold the pulse for a minute and stall everything behind it. So only a few candidates
-    // are scored inline, with a hard time limit; the rest is drained by the extension through /agent/analyze, on its own schedule.
     const running = tasks.find((t) => t.aiState === "running");
     let ai: { remaining: number; processed: number } | null = null;
     if (running) {
-      const r = await Promise.race([
-        processAnalysisBatch(running.id, recruiter, { limit: 3 }).catch(() => null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 12_000)),
-      ]);
+      const r = await processAnalysisBatch(running.id, recruiter, { limit: 8 }).catch(() => null);
       if (r) ai = { remaining: r.remaining, processed: r.processed };
-      else ai = { remaining: await prisma.capturedCandidate.count({ where: { taskId: running.id, aiStatus: "pending", attempts: { lt: 3 } } }), processed: 0 };
     }
     // The job the HR sent to the extension (uploaded a JD, opened it, pressed "Send to extension"): adopt it automatically.
     const me = await prisma.recruiter.findUnique({ where: { id: recruiter.id }, select: { activeJobId: true, activeJobAt: true } });

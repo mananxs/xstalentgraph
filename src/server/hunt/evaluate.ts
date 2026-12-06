@@ -70,7 +70,7 @@ export interface DimensionResult {
   parts?: { years: number | null; title: number | null; domain: number | null };
 }
 export interface EvaluationResult {
-  /** The final 0-100 score: 50 % rubric + 50 % holistic recruiter score when the AI gave one, else the rubric score alone. */
+  /** The final 0-100 score: 75 % rubric + 25 % holistic recruiter score when the AI gave one, else the rubric score alone. */
   total: number;
   /** The weighted rubric score alone (0-100). */
   rubricScore: number;
@@ -93,7 +93,7 @@ export interface EvaluationResult {
 /** What the soft-skills factor scores when the profile gives no sign either way. */
 export const NEUTRAL_SOFT = 50;
 /** Share of the final score that comes from the rubric; the rest is the holistic recruiter score. */
-export const RUBRIC_SHARE = 0.5;
+export const RUBRIC_SHARE = 0.75;
 export const STRONG_AT = 75;
 export const POTENTIAL_AT = 55;
 /** Below this share of the rubric backed by evidence the tier is "needs more info"; below PROVISIONAL_BELOW it is "provisional". */
@@ -447,7 +447,7 @@ export function finish(
   const rubricRaw = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
   const rubricScore = clamp(rubricRaw);
 
-  // Hybrid: 50 % rubric + 50 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
+  // Hybrid: 75 % rubric + 25 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
   const holistic = info.holistic?.score ?? null;
   let total = holistic === null ? rubricRaw : RUBRIC_SHARE * rubricRaw + (1 - RUBRIC_SHARE) * holistic;
   // Quality gate: without half of the must-have skills (an equivalent counts) a candidate cannot look strong, whatever the holistic view says.

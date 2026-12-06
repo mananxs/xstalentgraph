@@ -26,7 +26,12 @@ export async function POST(request: Request): Promise<Response> {
     if (input.error) data.lastError = input.error;
     if (input.state === "completed") Object.assign(data, { sourcingState: "completed", completedAt: new Date() });
     else if (input.state === "stopped") data.sourcingState = "stopped";
-    else if (input.state === "paused") data.sourcingState = "paused"; // the extension paused itself (session lost, page did not change ...)
+    else if (input.state === "paused") {
+      data.sourcingState = "paused"; // the extension paused itself (session lost, page did not change ...)
+      // A login / security-check pause is shown to the recruiter as the task's message.
+      const why = input.events.find((e) => e.kind === "session");
+      if (why && !input.error) data.lastError = why.message;
+    }
     if (Object.keys(data).length) await prisma.sourcingTask.update({ where: { id: task.id }, data });
     const fresh = await prisma.sourcingTask.findUnique({ where: { id: task.id }, select: { sourcingState: true, aiState: true } });
     return NextResponse.json({ ok: true, desired: fresh });

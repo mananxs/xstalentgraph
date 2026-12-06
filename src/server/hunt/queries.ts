@@ -1,3 +1,4 @@
+import { linkState, type LinkState } from "@/server/naukri/profileRefs";
 import { jobWhere as jobScope, type Viewer } from "@/server/access";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db";
@@ -20,7 +21,7 @@ export interface CandidateRow {
   avatarUrl: string | null;
   /** The score shown everywhere: the recruiter's override when there is one, otherwise the evaluation. */
   score: number | null;
-  /** Score of the candidate's CV against the job (null = no CV scored). `score` is the profile / card score. */
+  /** Resume Match Score: the uploaded resume against the job. Independent of `score` (the profile score); null until a resume was scored. */
   resumeScore: number | null;
   resumeTier: string | null;
   aiScore: number | null;
@@ -51,20 +52,35 @@ export interface CandidateQuery {
   stage?: string;
   tier?: string;
   q?: string;
-  sort?: "score" | "recent" | "name";
+  sort?: "score" | "resume" | "recent" | "name";
   limit?: number;
   offset?: number;
 }
 
-/** Every usable profile address of a person, one per source (LinkedIn, Naukri, GitHub, ...), http(s) only. Opened in a new tab by the UI. */
-export function profileLinks(c: { primarySource: string; profileUrl: string | null; sourceRecords?: Array<{ source: string; profileUrl: string | null }> }): Array<{ source: string; url: string }> {
-  const out: Array<{ source: string; url: string }> = [];
-  const add = (source: string, url: string | null | undefined) => {
+/**
+ * Every usable profile address of a person, one per source (LinkedIn, Naukri, GitHub, ...), http(s) only. `state` says whether it can be opened
+ * directly: a Resdex session link that was last seen long ago is "stale" and one that Resdex rejected is "expired"; those are never opened blindly
+ * (the UI offers recovery instead of a "link unavailable" page). Other platforms' links are always "ok".
+ */
+export function profileLinks(
+  c: { primarySource: string; profileUrl: string | null; sourceRecords?: Array<{ source: string; profileUrl: string | null; urlStatus?: string | null; urlCheckedAt?: Date | string | null }> },
+  now: number = Date.now(),
+): Array<{ source: string; url: string; state: LinkState }> {
+  const out: Array<{ source: string; url: string; state: LinkState }> = [];
+  const seenSources = new Set<string>();
+  const add = (source: string, url: string | null | undefined, rec?: { urlStatus?: string | null; urlCheckedAt?: Date | string | null }) => {
     const u = (url ?? "").trim();
-    if (/^https?:\/\//i.test(u) && !out.some((x) => x.url === u)) out.push({ source: normalizeSource(source), url: u });
+    const src = normalizeSource(source);
+    if (!/^https?:\/\//i.test(u) || out.some((x) => x.url === u)) return;
+    out.push({ source: src, url: u, state: linkState({ url: u, urlStatus: rec?.urlStatus ?? null, urlCheckedAt: rec?.urlCheckedAt ?? null }, now) });
+    seenSources.add(src);
   };
-  add(c.primarySource, c.profileUrl);
-  for (const r of c.sourceRecords ?? []) add(r.source, r.profileUrl);
+  // The source record holds the CURRENT link and its check time; the candidate's own link is the older fallback for the same source.
+  const recs = c.sourceRecords ?? [];
+  const primary = recs.find((r) => normalizeSource(r.source) === normalizeSource(c.primarySource));
+  if (primary) add(primary.source, primary.profileUrl, primary);
+  add(c.primarySource, c.profileUrl, primary && primary.profileUrl === c.profileUrl ? primary : undefined);
+  for (const r of recs) add(r.source, r.profileUrl, r);
   return out;
 }
 
@@ -78,15 +94,15 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
       ...(query.q ? { OR: [{ name: { contains: query.q, mode: "insensitive" } }, { headline: { contains: query.q, mode: "insensitive" } }, { skills: { has: query.q } }, { location: { contains: query.q, mode: "insensitive" } }] } : {}),
     },
   };
-  const orderBy: Prisma.MatchScoreOrderByWithRelationInput[] = query.sort === "recent" ? [{ updatedAt: "desc" }] : query.sort === "name" ? [{ candidate: { name: "asc" } }] : [{ overrideScore: { sort: "desc", nulls: "last" } }, { rankScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }];
+  const orderBy: Prisma.MatchScoreOrderByWithRelationInput[] = query.sort === "recent" ? [{ updatedAt: "desc" }] : query.sort === "name" ? [{ candidate: { name: "asc" } }] : [{ overrideScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }];
   const [total, rows] = await Promise.all([
     prisma.matchScore.count({ where }),
     prisma.matchScore.findMany({
       where,
-      orderBy: query.sort === "score" || !query.sort ? [{ rankScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
+      orderBy: query.sort === "resume" ? [{ resumeScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }] : query.sort === "score" || !query.sort ? [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
       take: Math.min(query.limit ?? 100, 300),
       skip: query.offset ?? 0,
-      include: { candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
+      include: { candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
     }),
   ]);
   const evalIds = rows.map((r) => r.latestEvaluationId).filter((id): id is string => Boolean(id));

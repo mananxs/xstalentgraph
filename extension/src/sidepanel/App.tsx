@@ -6,6 +6,7 @@ import JobSelector from "./components/JobSelector";
 import AnalyzedTab from "./components/AnalyzedTab";
 import LiveRankingTab from "./components/LiveRankingTab";
 import AgentStatusCard from "./components/AgentStatusCard";
+import ResumeInbox from "./components/ResumeInbox";
 import LinkedInMode from "./components/LinkedInMode";
 import ModeChooser, { type Mode } from "./components/ModeChooser";
 import ScoringToggle from "./components/ScoringToggle";
@@ -74,6 +75,8 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      <ResumeInbox />
 
       {!mode ? <ModeChooser onPick={setMode} /> : mode === "linkedin" ? <LinkedInMode activeJob={activeJob} tabId={tabId} url={url} /> : <>
       {!onResdex && (

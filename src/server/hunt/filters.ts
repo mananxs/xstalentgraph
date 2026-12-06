@@ -45,6 +45,8 @@ export const limitsSchema = z.object({
   maxCandidates: z.number().int().min(1).max(1000).default(100),
   /** Pause between pages, so the recruiter's session behaves like a person browsing. */
   delaySeconds: z.number().int().min(3).max(60).default(6),
+  /** Automatic sourcing: once the extension has filled AND submitted the search, sourcing starts by itself (no manual Boolean entry, no Search click). */
+  auto: z.boolean().default(false),
 });
 export type TaskLimits = z.infer<typeof limitsSchema>;
 

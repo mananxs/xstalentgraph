@@ -5,7 +5,9 @@ import { ApiError } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { extensionRoute } from "@/server/extension/route";
-import { taskEvent } from "@/server/hunt/tasks";
+import { limitsSchema } from "@/server/hunt/filters";
+import { applyLink, LinkError, markExpired } from "@/server/hunt/profileLink";
+import { controlAi, controlSourcing, taskEvent } from "@/server/hunt/tasks";
 
 export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
@@ -21,6 +23,13 @@ const body = z.object({
   /** start/pause/resume/stop_sourcing: what the extension is really doing now */
   state: z.enum(["idle", "running", "paused", "stopped", "completed"]).optional(),
   /** retrieve_profiles */
+  /** apply_filters with submit: whether the extension pressed Search and how many result cards showed up. */
+  submitted: z.boolean().optional(),
+  cards: z.number().int().min(0).max(1000).optional(),
+  /** resolve_profile: the refreshed profile link found in Resdex (verified again here before it is saved). */
+  url: z.string().max(1000).optional(),
+  found: z.boolean().optional(),
+  expired: z.boolean().optional(),
   items: z.array(z.object({ requestId: z.string().uuid(), status: z.enum(["done", "partial", "failed", "unavailable"]), reason: z.string().max(400).optional(), detail: z.record(z.unknown()).optional() })).max(50).optional(),
 });
 
@@ -44,7 +53,26 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
         const applied = Object.values(result.fields).filter((f) => f.status === "applied").length;
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { filterReport: result.fields as unknown as Prisma.InputJsonValue, filtersAppliedAt: applied > 0 ? new Date() : null } });
         await taskEvent(taskId, "filters", `Filters checked on Naukri: ${applied} applied, ${Object.values(result.fields).filter((f) => f.status !== "applied").length} not fully applied`);
-      } else await taskEvent(taskId, "error", `Applying filters failed: ${result.error ?? "unknown error"}`);
+        // Automatic sourcing: the search was filled, read back and submitted by the extension; the results are on screen, so sourcing starts now.
+        if (limitsSchema.safeParse(command.task.limits).data?.auto && applied > 0) {
+          if (result.submitted === false) {
+            await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: "The search was filled but the Search button could not be found on the Resdex page. Press Search yourself; sourcing will not start until you do." } });
+            await taskEvent(taskId, "error", "Automatic sourcing paused: the Search button was not found");
+          } else {
+            await controlSourcing(taskId, recruiter, "start", { skipFilters: true })
+              // Scoring runs by itself too, so the live ranking fills in while the cards arrive.
+              .then(() => controlAi(taskId, recruiter, "start").catch(() => null))
+              .catch(async (e: unknown) => {
+                await taskEvent(taskId, "error", `Automatic sourcing could not start: ${(e as Error).message}`);
+              });
+          }
+        }
+      } else {
+        const why = result.error ?? "unknown error";
+        await taskEvent(taskId, "error", `Applying filters failed: ${why}`);
+        // Login / security check: stop here and tell the recruiter (shown on the job page); nothing is retried behind their back.
+        if (limitsSchema.safeParse(command.task.limits).data?.auto) await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: `Automatic sourcing is waiting: ${why}` } });
+      }
     } else if (command.type === "check_session") {
       if (result.session) await prisma.extensionConnection.updateMany({ where: { recruiterId: recruiter.id }, data: { naukriState: result.session, naukriCheckedAt: new Date() } });
     } else if (command.type.endsWith("_sourcing")) {
@@ -54,6 +82,18 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
       } else if (result.state === "completed") {
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { sourcingState: "completed", completedAt: new Date() } });
         await taskEvent(taskId, "completed", "Sourcing finished");
+      }
+    } else if (command.type === "resolve_profile") {
+      const p = command.payload as { candidateId?: string };
+      if (p.candidateId) {
+        if (result.status === "done" && result.found && result.url) {
+          try {
+            await applyLink(recruiter.organizationId, p.candidateId, result.url);
+            await taskEvent(taskId, "profile_link", "A profile link was refreshed");
+          } catch (e) {
+            await prisma.sourcingCommand.update({ where: { id }, data: { status: "failed", result: { status: "failed", error: e instanceof LinkError ? e.message : "The link could not be saved." } as unknown as Prisma.InputJsonValue } });
+          }
+        } else if (result.expired) await markExpired(recruiter.organizationId, p.candidateId);
       }
     } else if (command.type === "retrieve_profiles") {
       for (const item of result.items ?? []) {

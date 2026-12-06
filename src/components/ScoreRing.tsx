@@ -7,6 +7,8 @@ interface ScoreRingProps {
   score: number;
   /** Width and height in pixels. Default 64. */
   size?: number;
+  /** What the score is of, for screen readers: "Profile match", "Resume match". Default "Match". */
+  name?: string;
 }
 
 const STROKE_WIDTH = 6;
@@ -17,7 +19,7 @@ const RADIUS = (VIEWBOX - STROKE_WIDTH) / 2;
  * Circular score gauge. The ring sweeps once when it first appears;
  * the number in the middle is always visible and the whole thing has an aria-label.
  */
-export function ScoreRing({ score, size = 64 }: ScoreRingProps) {
+export function ScoreRing({ score, size = 64, name = "Match" }: ScoreRingProps) {
   const { color, label } = getScoreTier(score);
   const reduceMotion = useReducedMotion();
   const fraction = Math.min(Math.max(score, 0), 100) / 100;
@@ -25,7 +27,7 @@ export function ScoreRing({ score, size = 64 }: ScoreRingProps) {
   return (
     <div
       role="img"
-      aria-label={`Match score ${score} out of 100. ${label}.`}
+      aria-label={`${name} score ${score} out of 100. ${label}.`}
       className="relative shrink-0"
       style={{ width: size, height: size }}
     >

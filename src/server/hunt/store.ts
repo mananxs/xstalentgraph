@@ -4,10 +4,11 @@ import { prisma } from "@/server/db";
 import type { JobDetails } from "@/server/repositories/jobRepository";
 import { scoringJob } from "@/server/extension/scoring";
 import { judgeCandidate } from "./aiJudge";
-import { RUBRIC_SHARE, type CandidateFacts, type EvaluationResult } from "./evaluate";
+import type { CandidateFacts, EvaluationResult } from "./evaluate";
 import { factsForResume, factsFromCandidateRow } from "./facts";
 import { findIdentity, normEmail, normPhone, type IdentityProbe, type MatchReason } from "./identity";
 import { defaultRubric, isLegacyRubric, sanitizeRubric, upgradeRubric, type RubricData } from "./rubric";
+import { refsFromUrl } from "@/server/naukri/profileRefs";
 import { isShortlistedStage, isStage, STAGES, type Stage } from "./stages";
 
 export const ENGINE = "xs-hunt-standard";
@@ -88,7 +89,7 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version,
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: Math.round(RUBRIC_SHARE * 100), holistic: Math.round((1 - RUBRIC_SHARE) * 100) }, textLen: p.facts.text.length } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 } } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },
@@ -98,17 +99,16 @@ export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubri
     where: { jobId_candidateId: { jobId: p.job.id, candidateId: p.candidateId } },
     create: { jobId: p.job.id, candidateId: p.candidateId, stage: "sourced", ...data },
     update: data,
-    select: { id: true, stage: true, resumeScore: true },
+    select: { id: true, stage: true },
   });
-  // The sort key: the CV score once the CV was scored, else this (profile) score.
-  await prisma.matchScore.update({ where: { id: match.id }, data: { rankScore: match.resumeScore ?? result.total, ...(match.stage === "new" ? { stage: "sourced", stageChangedAt: new Date() } : {}) } });
+  if (match.stage === "new") await prisma.matchScore.update({ where: { id: match.id }, data: { stage: "sourced", stageChangedAt: new Date() } });
   return { evaluationId: evaluation.id, result, matchId: match.id, engine, aiError: judged.aiError };
 }
 
 /**
- * Scores a candidate's CV against the job and stores it NEXT TO the profile score: `resumeScore` / `resumeTier` on the match, a "resume" evaluation in
- * the history. The profile score, stage and any recruiter override are never touched; only the sort key (`rankScore`) moves to the CV score, so the
- * best CV-matched candidates rise to the top. Returns null when the CV has too little text to judge.
+ * Scores a candidate's RESUME against the job and stores it NEXT TO the profile score: `resumeScore` / `resumeTier` on the match and a "resume"
+ * evaluation in the history. The profile score (`score`), the stage and any override are never touched, and the two are never combined.
+ * Returns null when the resume has too little text to judge.
  */
 export async function scoreResume(p: { job: JobDetails; rubric: ActiveRubric; candidateId: string; resumeText: string; ai?: boolean }): Promise<{ resumeScore: number; tier: string; engine: string; summary: string } | null> {
   const text = p.resumeText.replace(/\s+/g, " ").trim();
@@ -117,21 +117,17 @@ export async function scoreResume(p: { job: JobDetails; rubric: ActiveRubric; ca
   if (!row) return null;
   const judged = await judgeCandidate({ ...scoringJob(p.job), description: p.job.description }, p.rubric.data, factsForResume(row, text), { ai: p.ai });
   const result = judged.result;
-  const engine = judged.engine;
   const evaluation = await prisma.candidateEvaluation.create({
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version, basis: "resume",
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: Math.round(RUBRIC_SHARE * 100), holistic: Math.round((1 - RUBRIC_SHARE) * 100) }, textLen: text.length, basis: "resume" } } as unknown as Prisma.InputJsonValue,
-      strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, textLen: text.length, basis: "resume" } } as unknown as Prisma.InputJsonValue,
+      strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine: judged.engine,
     },
     select: { id: true },
   });
-  await prisma.matchScore.updateMany({
-    where: { jobId: p.job.id, candidateId: p.candidateId },
-    data: { resumeScore: result.total, resumeTier: result.tier, resumeScoredAt: new Date(), latestResumeEvaluationId: evaluation.id, rankScore: result.total },
-  });
-  return { resumeScore: result.total, tier: result.tier, engine, summary: judged.summary };
+  await prisma.matchScore.updateMany({ where: { jobId: p.job.id, candidateId: p.candidateId }, data: { resumeScore: result.total, resumeTier: result.tier, resumeScoredAt: new Date(), latestResumeEvaluationId: evaluation.id } });
+  return { resumeScore: result.total, tier: result.tier, engine: judged.engine, summary: judged.summary };
 }
 
 /** Re-evaluates every candidate of a job under the CURRENT rubric (used after the rubric changes, when the recruiter asks for it). */
@@ -173,12 +169,25 @@ export async function moveStage(p: { organizationId: string; viewer?: Viewer; ma
 
 // ------------------------------------------------------------------------------------------------ identity (database)
 
+/**
+ * The same person was seen again (another search, another page): the link of THIS sighting is the freshest one, so it replaces the saved current link
+ * (the original stays) and the check time moves. Without this, a person already captured would keep an old, expired search link forever.
+ */
+export async function refreshSeenLink(db: Tx, p: { organizationId: string; candidateId: string; source: string; url: string }): Promise<void> {
+  const rec = await db.candidateSource.findFirst({ where: { organizationId: p.organizationId, candidateId: p.candidateId, source: p.source }, select: { id: true, originalUrl: true, refs: true } });
+  if (!rec) return;
+  const refs = { ...((rec.refs ?? {}) as Record<string, string>), ...refsFromUrl(p.url) };
+  await db.candidateSource.update({ where: { id: rec.id }, data: { profileUrl: p.url, originalUrl: rec.originalUrl ?? p.url, refs: refs as Prisma.InputJsonValue, urlStatus: "ok", urlCheckedAt: new Date(), lastSeenAt: new Date() } });
+}
+
 export interface ResolveInput extends IdentityProbe {
   organizationId: string;
   source: string;
   externalId: string;
   headline?: string | null;
   data?: Record<string, unknown>;
+  /** The job the person is first sourced for (kept with the profile references). */
+  jobId?: string | null;
 }
 
 /**
@@ -222,8 +231,17 @@ export async function resolveCandidate(input: ResolveInput, db: Tx = prisma): Pr
   if (merged) await db.candidate.update({ where: { id: candidateId }, data: { sources: [...had, input.source] } });
   await db.candidateSource.upsert({
     where: { organizationId_source_externalId: { organizationId: org, source: input.source, externalId: input.externalId } },
-    create: { organizationId: org, candidateId, source: input.source, externalId: input.externalId, profileUrl: input.profileUrl ?? null, data: (input.data ?? {}) as Prisma.InputJsonValue },
+    create: { organizationId: org, candidateId, source: input.source, externalId: input.externalId, profileUrl: input.profileUrl ?? null, originalUrl: input.profileUrl ?? null, refs: refsFromUrl(input.profileUrl) as Prisma.InputJsonValue, urlStatus: input.profileUrl ? "ok" : "unknown", urlCheckedAt: input.profileUrl ? now : null, firstJobId: input.jobId ?? null, data: (input.data ?? {}) as Prisma.InputJsonValue },
     update: { lastSeenAt: now, profileUrl: input.profileUrl ?? undefined, data: (input.data ?? {}) as Prisma.InputJsonValue },
   });
+  // The permanent references: the original link and the person's identity references are kept (never overwritten, only added to), and a link seen
+  // NOW is a fresh one. A link already known to be expired stays expired until a verified replacement arrives.
+  if (input.profileUrl) {
+    const src = await db.candidateSource.findUnique({ where: { organizationId_source_externalId: { organizationId: org, source: input.source, externalId: input.externalId } }, select: { id: true, originalUrl: true, refs: true, urlStatus: true, firstJobId: true } });
+    if (src) {
+      const refs = { ...((src.refs ?? {}) as Record<string, string>), ...refsFromUrl(input.profileUrl) };
+      await db.candidateSource.update({ where: { id: src.id }, data: { originalUrl: src.originalUrl ?? input.profileUrl, refs: refs as Prisma.InputJsonValue, firstJobId: src.firstJobId ?? input.jobId ?? null, urlStatus: "ok", urlCheckedAt: now } });
+    }
+  }
   return { candidateId, created, matchedBy, merged };
 }

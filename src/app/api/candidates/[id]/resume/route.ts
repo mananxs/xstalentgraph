@@ -2,7 +2,8 @@ import { jobWhere as jobScope } from "@/server/access";
 import { NextResponse } from "next/server";
 import { ApiError, handleRoute } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
-import { requireRecruiter } from "@/server/auth";
+import { requireRecruiter, requireWriter } from "@/server/auth";
+import { attachResume } from "@/server/hunt/attachResume";
 import { prisma } from "@/server/db";
 import { MIME_TYPES } from "@/server/files/parse";
 import { recordEvent } from "@/server/hunt/store";
@@ -50,5 +51,25 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       return new NextResponse(text, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" } });
     }
     throw new ApiError(404, "No resume is stored for this candidate yet. Request it from the candidate card; it is only retrieved after you approve.");
+  });
+}
+
+/**
+ * POST /api/candidates/:id/resume (multipart: file, jobId?) - a resume dragged into XS-Hunt by the recruiter (PDF / DOCX). Stored with the candidate and,
+ * with `jobId`, scored against that job as the Resume Match Score (separate from the profile score).
+ */
+export async function POST(request: Request, context: RouteContext): Promise<Response> {
+  return handleRoute(async () => {
+    const recruiter = await requireWriter();
+    const id = uuidSchema.parse((await context.params).id);
+    const form = await request.formData().catch(() => {
+      throw new ApiError(400, "Upload the resume as multipart form data.");
+    });
+    const file = form.get("file");
+    if (!(file instanceof File)) throw new ApiError(400, "No resume file received.");
+    const jobId = form.get("jobId");
+    const result = await attachResume(recruiter, id, file, typeof jobId === "string" && /^[0-9a-f-]{36}$/i.test(jobId) ? jobId : null);
+    await recordEvent({ organizationId: recruiter.organizationId, candidateId: id, kind: "resume_upload", actorId: recruiter.id, data: { what: result.resume.fileName } }).catch(() => {});
+    return NextResponse.json(result);
   });
 }

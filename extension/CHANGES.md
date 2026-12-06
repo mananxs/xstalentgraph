@@ -1,9 +1,8 @@
-# XS-Hunt extension 2.6
+# XS-Hunt extension 2.7
 
-* **Reliable background work.** Every platform call has a time limit; a stuck tick is released; scoring is drained in its own loop, so a slow AI call never delays the heartbeat.
-* **Credit-gated unlock + CV.** Top matches (score above the platform's threshold, once per candidate per job, within the daily cap) get their full profile opened and their CV downloaded and scored. Direct Resdex gateway calls with the page-driven route as fallback; back-off on session problems (30 min) and rate limits (6 h); 4-9 s between candidates. Toggle in the side panel, with today's count.
-* **Similar profiles (experimental, off by default).**
-* New files: `gateway.js` (executes ONE same-origin gateway request when asked; only `/cloudgateway-resdex/` URLs), `gw-hook.js` (page-world listener that notes Resdex's own request headers; changes nothing).
+* **Automatic sourcing.** `apply_filters` can now submit: after the form is filled AND read back, the extension presses the Resdex Search button once, waits for the cards, and refuses to go on into a login page or a security check. Resdex is opened in its own unfocused window when no tab exists.
+* **Resume download detection.** New `downloads` permission. Files named `Naukri_Name[3y_5m].pdf` are identified against your candidates (name + experience), shown in the side panel, and attached and scored after one confirmation.
+* **Profile recovery.** `resolve_profile` command: finds an expired candidate again by name search and returns the fresh link only when exactly one card matches name, company, experience and Naukri id.
 
 # XS-Hunt extension 2.5
 

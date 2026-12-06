@@ -38,15 +38,15 @@ function ItemBadge({ it }: { it: EvidenceItem }) {
   );
 }
 
-/** The CV scored against the job, next to the profile score (the profile breakdown below is the card / profile evaluation). */
+/** The resume scored against the same job and rubric. Its own score; the profile breakdown below is the card / profile evaluation. Never merged. */
 function ResumePanel({ ev, profileScore }: { ev: NonNullable<MatchDetail["resumeEvaluation"]>; profileScore: number }) {
   const meta = (ev.dimensions._meta ?? {}) as EvaluationMeta;
   const text = meta.recruiterSummary ?? meta.summary ?? "";
   return (
-    <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" role="note" aria-label="CV score">
+    <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3" role="note" aria-label="Resume match score">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">The CV against this job</p>
-        <p className="text-sm tabular-nums text-zinc-900">CV <b>{ev.total}</b> · Profile <b>{profileScore}</b></p>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">The resume against this job</p>
+        <p className="text-sm tabular-nums text-zinc-900">Resume match <b>{ev.total}</b> · Profile match <b>{profileScore}</b> <span className="text-xs text-zinc-500">(scored separately)</span></p>
       </div>
       {text && <p className="mt-1 text-sm leading-relaxed text-zinc-900">{text}</p>}
       {ev.strengths.length > 0 && <p className="mt-1 text-xs text-zinc-700"><b>Strengths:</b> {ev.strengths.slice(0, 3).join(" · ")}</p>}
@@ -116,7 +116,7 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
           <p className="text-[11px] font-semibold uppercase tracking-wide text-accent">Why this candidate</p>
           <p className="mt-1 text-sm leading-relaxed text-zinc-900">{summary}</p>
           {blended && (
-            <p className="mt-2 text-[11px] tabular-nums text-zinc-500" title={`The final score is ${meta.blend?.rubric ?? 50}% the weighted rubric and ${meta.blend?.holistic ?? 50}% the AI's JD matching.`}>
+            <p className="mt-2 text-[11px] tabular-nums text-zinc-500" title="The final score is 75% the weighted rubric and 25% a senior hiring manager's overall view.">
               Rubric {meta.rubricScore} · Hiring-manager view {meta.holisticScore} → final {ev.total}
             </p>
           )}

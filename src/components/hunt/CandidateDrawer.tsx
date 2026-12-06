@@ -4,6 +4,8 @@ import { Download, ExternalLink, FileText, FileWarning, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
 import { hunt, STAGES, STAGE_LABEL, type MatchDetail } from "@/lib/hunt";
+import { ProfileLink } from "./ProfileLink";
+import { ResumeDrop } from "./ResumeDrop";
 import { WhyMatches } from "./WhyMatches";
 import { Avatar, Badge, Button, inputClass, Notice, Skeleton, SourceBadge, TierBadge } from "./ui";
 
@@ -84,9 +86,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
             {(detail?.links ?? []).length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {detail!.links!.map((l) => (
-                  <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white hover:bg-accent-strong">
-                    <ExternalLink className="size-3.5" aria-hidden="true" /> Open on {l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "github" ? "GitHub" : l.source}
-                  </a>
+                  <ProfileLink key={l.url} link={l} matchId={matchId} primary canEdit={canEdit} label={`Open on ${l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "github" ? "GitHub" : l.source}`} onChanged={() => load()} />
                 ))}
               </div>
             )}
@@ -123,6 +123,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
 
           {detail && tab === "resume" && (
             <div>
+              <div className="mb-3"><ResumeDrop candidateId={candidateId} jobId={detail.match.job.id} canEdit={canEdit} onDone={() => { load(); setTab("resume"); onChanged(); }} /></div>
               {resumeState === "checking" && <Skeleton className="h-64" />}
               {resumeState === "pdf" && (
                 <div className="space-y-2">
@@ -143,7 +144,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
                 <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-zinc-300 px-6 py-12 text-center">
                   <FileWarning className="size-8 text-zinc-400" aria-hidden="true" />
                   <h3 className="font-medium text-zinc-950">No resume saved for this candidate</h3>
-                  <p className="max-w-sm text-sm text-zinc-600">Select this candidate on the job page and use <b>Get profile &amp; resume</b>. XS-Hunt asks you to approve it first because opening a Naukri profile or CV can use your credits.</p>
+                  <p className="max-w-sm text-sm text-zinc-600">Drop the resume above, or download it from Naukri: the extension recognises a file named like <code>Naukri_Name[3y_5m].pdf</code> and offers to attach it here. Nothing is opened on Naukri automatically, so no credits are used.</p>
                 </div>
               )}
             </div>

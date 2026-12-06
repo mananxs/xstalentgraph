@@ -184,6 +184,26 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
             <Button size="sm" onClick={() => void checkSession()} disabled={!connected || !canEdit || !task} loading={busy === "check" || waiting === "check_session"}><RefreshCw className="size-3.5" aria-hidden="true" /> Check session now</Button>
           </Card>
 
+          {/* Automatic sourcing: one button; the Boolean query is generated from the saved JD and Resdex only has to stay open and signed in. */}
+          <Card className="space-y-2 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-950">Automatic sourcing</h3>
+                <p className="text-xs text-zinc-600">Builds the Boolean search from this job&apos;s description, fills and runs it in your open Resdex tab, reads the candidate cards, scores them and ranks them here. Keep Resdex open and signed in; it pauses by itself if Naukri asks you to sign in or verify.</p>
+              </div>
+              <Button variant="primary" disabled={!canEdit || !ready || task?.sourcingState === "running"} loading={busy === "auto"} onClick={() => void run("auto", async () => {
+                let t = task ?? null;
+                if (!t) { const r = await hunt.newTask(jobId); t = r.task; setTask(t); setFilters(t.filters); setLimits(t.limits); }
+                await hunt.auto(t.id);
+                setWaiting("apply_filters");
+              })}>
+                <Play className="size-3.5" aria-hidden="true" /> {task?.sourcingState === "running" && task.limits.auto ? "Running automatically" : "Start automatic sourcing"}
+              </Button>
+            </div>
+            {!ready && <p className="text-xs text-amber-700">{connected ? `Naukri is not ready: ${naukri.text}` : "The extension is not connected."}</p>}
+            {task?.limits.auto && task.lastError && <Notice tone="amber">{task.lastError}</Notice>}
+          </Card>
+
           {task === null && (
             <Card className="p-5 text-center">
               <p className="text-sm text-zinc-700">No Naukri sourcing task exists for this job yet. Filters start from the job description; you review them before anything runs.</p>

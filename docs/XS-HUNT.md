@@ -191,30 +191,29 @@ downgraded (a DIRECT without the skill or a quote in the text becomes IMPLICIT; 
   `recruiterSummary`, `rubricScore`, `holisticScore`, `blend`). `match_scores.score` and `candidate_evaluations.total` still hold the final score, so
   every existing screen and export keeps working. Older evaluations simply lack the new fields and are shown as before.
 
-## Reliability, one candidate = one score, and credit-gated CV unlock
+## Automatic sourcing, resume detection, dual scores and permanent profile references
 
-**Stalls.** The heartbeat used to score candidates inline, and every extension call could wait forever. Now: every platform call has a time limit (heartbeat
-20 s), a tick stuck for 2 minutes is released, the heartbeat scores at most 3 candidates inline within 12 s, and the rest is drained by the extension in its
-own loop through `POST /api/extension/agent/analyze` (it never delays a heartbeat). An AI queue that had finished starts again by itself when new
-candidates arrive (a Paused / Stopped queue stays as the recruiter left it).
+**Automatic sourcing** (`Find candidates` panel → "Start automatic sourcing", `POST /api/hunt/tasks/:id/auto`). The Boolean query and the Resdex filters are
+generated from the saved JD, sent to the recruiter's extension, which fills the form in the open Resdex tab, reads it back, presses the page's own Search
+button once (`AGENT_SUBMIT_SEARCH`) and waits for the cards; the platform then starts sourcing and the AI queue by itself, so cards and live ranking
+arrive without any manual Boolean entry or Search click. Nothing is forced past Naukri: a signed-out session, a security check or a missing Search
+button pauses it with a message on the job page. If no Resdex tab exists the extension opens one in its own, unfocused window (a hidden background tab is
+throttled by Chrome). The cards keep going to the right job: a person is one candidate (name + company + experience) however the search changes.
 
-**Same person, same score, whatever the search.** A card's identity is the person: normalised name + company + experience (`personKey`), never the card's
-text or link, which change with every query. A person seen again is not captured twice; the richest text ever seen is kept; and a candidate already scored
-by the AI under the current rubric is not judged again unless the new text is clearly richer (30 % and 120 characters more). `card_scores` for the live
-pill use the same key.
+**Resume detection.** The extension watches downloads for Naukri's file name (`Naukri_DeepakChaturvedi[3y_5m].pdf`, permission `downloads`). It reads the
+name and experience, asks the platform (`POST /api/extension/resume-match`) which of your candidates it is, and shows the answer in the side panel: a match is
+"high" only when name AND experience agree (within a year). The recruiter confirms the candidate and gives the file (drag it onto the panel or choose it;
+the extension cannot read the disk, and "fetch it again from Naukri" is offered with a warning). The resume is stored and scored. The same works in the
+web app: drop a PDF/DOCX on a candidate's Resume tab (`POST /api/candidates/:id/resume`).
 
-**Credit-gated unlock + CV score.** The extension opens the full profile and downloads the CV only for candidates whose profile / card score is ABOVE
-`AUTO_OPEN_MIN_SCORE` (63), once per candidate per job (`profile_unlocks`, unique per job + candidate), and never more than `AUTO_OPEN_DAILY_CAP` per
-recruiter per India-time day (default 10; 0 switches it off). The platform decides (`POST /agent/unlock-queue` reserves, `POST /agent/unlock-result`
-reports; a reservation the browser never reported on expires after 15 minutes). The CV is scored against the JD (`match_scores.resumeScore`, a "resume"
-evaluation in the history) and shown next to the profile score: **CV 82 · Profile 71**. Candidates are ranked by the CV score once it exists
-(`rankScore`); the profile score, stage and any override are untouched. Pacing: one candidate at a time, 4-9 s apart, at most 5 per wake-up; a Naukri
-session problem pauses the worker for 30 minutes, a rate limit (429) for 6 hours.
+**Two scores, never combined.** `match_scores.score` is the Profile Match Score (the sourced card / profile); `resumeScore` is the Resume Match Score (the
+uploaded resume against the same JD and rubric, evaluation `basis = "resume"`). Each has its own circle on the candidate card; a profile re-score never
+touches the resume score and the resume never changes the profile score. Sort by "resume" is available in the candidate list API.
 
-**Direct Naukri calls (with fallback).** From the Resdex tab, with the browser's own session (`credentials: "include"`): `.../jsprofile`, `.../jsprofile/htmlcv`,
-`.../jsprofile/download/resume` (and, experimentally, `simCvs/results` for "similar profiles"). Nothing is hardcoded: the company and recruiter ids are learned
-from the gateway calls the Resdex page itself makes, the candidate's `resId` / `uname` / `searchParamStr` / `sid` from the candidate's own link, and `AT`
-is the current time. If a direct call is not accepted, or the link has no candidate parameters, the page-driven route (open the profile, read it, fetch the
-CV link) takes over. The last direct calls and their HTTP status are listed in the side panel ("Direct Naukri calls (diagnostics)"). A small listener in the
-page world (`gw-hook.js`) notes the request headers Resdex uses for its own gateway calls so they can be replayed; they stay in the browser and never go to XS-Hunt.
-These endpoints were NOT verified against live Naukri: check the diagnostics after the first run.
+**Permanent profile references.** A Resdex link carries a search session (`sid`, `searchParamStr`, `AT`) and expires (`linkUnavailable`). For every Naukri
+candidate `candidate_sources` now keeps `originalUrl` (never overwritten), `refs` (the person's own ids: `resId`, `uname`; never cookies or tokens),
+`urlStatus` (ok / expired / unknown), `urlCheckedAt` and `firstJobId`. A person seen again under another search refreshes the current link. "View Profile"
+for a Naukri candidate opens the link directly only while it was seen within 2 hours (or has no session parameters); otherwise it opens a recovery dialog:
+(1) the extension searches Resdex by name (no view credit) and takes the card only when exactly one card matches name, company, experience and Naukri id;
+(2) paste a new link: refused when its id differs from the saved one; (3) search Resdex yourself. Old candidates keep working: their saved links are read for
+the ids, and with none saved they get the manual routes. A link is never pointed at a different person, and an expired link is never opened silently.

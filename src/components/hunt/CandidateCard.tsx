@@ -1,12 +1,13 @@
 "use client";
 
+import { DualScores } from "./DualScores";
+import { ProfileLink } from "./ProfileLink";
 import { motion } from "framer-motion";
 import { Bookmark, BookmarkCheck, Briefcase, ChevronDown, Clock, ExternalLink, FileText, GitCompareArrows, MapPin, StickyNote, UserRound, Wallet, XCircle } from "lucide-react";
 import { useState } from "react";
 import { SOURCE_LABEL, STAGES, STAGE_LABEL, type CandidateRow } from "@/lib/hunt";
 
 const LINK_ORDER = ["linkedin", "naukri", "github", "cutshort"];
-import { ScoreRing } from "../ScoreRing";
 import { WhyMatches } from "./WhyMatches";
 import { Avatar, Badge, Button, SourceBadge, TierBadge } from "./ui";
 
@@ -77,13 +78,8 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-center gap-1">
-          {row.score !== null ? <ScoreRing score={row.score} size={52} /> : <span className="flex size-[52px] items-center justify-center rounded-full border border-dashed border-zinc-300 text-[10px] text-zinc-400">n/a</span>}
+          <DualScores profile={row.score} resume={row.resumeScore} size={52} />
           <TierBadge tier={row.tier} />
-          {typeof row.resumeScore === "number" && (
-            <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-700" title="Score of the CV against the job, next to the score of the profile / card. Candidates are ranked by the CV score once it exists.">
-              CV <b className="text-zinc-950">{row.resumeScore}</b> · Profile <b className="text-zinc-950">{row.aiScore ?? row.score ?? "–"}</b>
-            </span>
-          )}
           {row.overridden && (
             <Badge tone="indigo" title={`AI score ${row.aiScore ?? "n/a"}. Override: ${row.overrideReason ?? ""}`}>
               Overridden
@@ -138,10 +134,7 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
           <>
             {/* View Profile opens the person's real profile (LinkedIn first) in a new tab; Details opens the full evaluation here. */}
             {links.map((l, i) => (
-              <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" title={l.url} className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors ${i === 0 ? "border-transparent bg-accent text-white hover:bg-accent-strong" : "border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50"}`}>
-                <ExternalLink className="size-3.5" aria-hidden="true" /> {i === 0 ? "View Profile" : SOURCE_LABEL[l.source as keyof typeof SOURCE_LABEL] ?? l.source}
-                {i === 0 && <span className="font-normal opacity-80">· {SOURCE_LABEL[l.source as keyof typeof SOURCE_LABEL] ?? l.source}</span>}
-              </a>
+              <ProfileLink key={l.url} link={l} matchId={row.matchId} primary={i === 0} canEdit={canEdit} label={i === 0 ? `View Profile · ${SOURCE_LABEL[l.source as keyof typeof SOURCE_LABEL] ?? l.source}` : SOURCE_LABEL[l.source as keyof typeof SOURCE_LABEL] ?? l.source} />
             ))}
             <Button size="sm" onClick={() => onOpen(row, "overview")}>
               <UserRound className="size-3.5" aria-hidden="true" /> Details

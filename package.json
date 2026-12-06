@@ -19,7 +19,6 @@
     "user:create": "tsx --env-file=.env scripts/create-user.ts",
     "postinstall": "prisma generate",
     "test:hunt": "tsx --test tests/hunt.integration.test.ts",
-    "test:unlock": "tsx --test tests/unlock.integration.test.ts",
     "sync:locations": "cp src/shared/locations.ts extension/src/shared/locations.ts"
   },
   "prisma": {

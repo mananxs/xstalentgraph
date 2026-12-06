@@ -47,12 +47,12 @@ export function factsFromCandidateRow(c: {
     expectedCtcLpa: null,
     noticeDays: notice >= 0 ? notice : null,
     location: c.location ?? undefined,
-    // The CV can be left out, so a PROFILE score stays a score of the profile alone (the CV gets its own score).
+    // The resume can be left out, so a PROFILE score stays a score of the profile alone (the resume gets its own score).
     text: [c.profileText, c.bio, opts.includeResume === false ? null : c.resumeText].filter(Boolean).join("\n").slice(0, 20_000),
   };
 }
 
-/** Facts for scoring a candidate's CV on its own: the structured details of the card, with the CV text as the only evidence text. */
+/** Facts for scoring a candidate's RESUME on its own: the details of the card, with the resume text as the only evidence text. */
 export function factsForResume(c: Parameters<typeof factsFromCandidateRow>[0], resumeText: string): CandidateFacts {
   return { ...factsFromCandidateRow(c, { includeResume: false }), text: resumeText.replace(/\s+/g, " ").slice(0, 20_000) };
 }

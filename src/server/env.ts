@@ -80,10 +80,6 @@ const envSchema = z.object({
   ALLOW_PASSWORD_LOGIN: flag(true),
   /** Re-judge matches scored by an old engine, once, with the standard AI scoring (queued when the owner opens the job). */
   AUTO_RESCORE_STALE: flag(true),
-  /** Most Naukri profiles per recruiter per day that XS-Hunt may open (and download the CV of) by itself. Each may spend a Naukri view credit. 0 switches it off. */
-  AUTO_OPEN_DAILY_CAP: z.coerce.number().int().min(0).max(500).default(10),
-  /** A candidate is opened only when the profile / card score is ABOVE this (exclusive). */
-  AUTO_OPEN_MIN_SCORE: z.coerce.number().int().min(0).max(100).default(63),
   /** Free LinkedIn discovery: the X-Ray queries run against DuckDuckGo's HTML endpoint (no credits). */
   // Scraping Bing / DuckDuckGo from a cloud server (Vercel) is blocked or too slow: off by default. Turn on for a home / VPS server.
   ENABLE_DDG_XRAY: flag(false),

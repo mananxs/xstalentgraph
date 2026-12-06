@@ -1,12 +1,12 @@
 "use client";
 
+import { DualScores } from "./DualScores";
 import { LayoutList, Kanban } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useJobs } from "@/hooks/useJobs";
 import { useRole } from "@/hooks/useRole";
 import { toMessage } from "@/lib/api";
 import { hunt, STAGES, STAGE_LABEL, type CandidateRow } from "@/lib/hunt";
-import { ScoreRing } from "../ScoreRing";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { RejectDialog } from "./Dialogs";
 import { Avatar, Badge, Empty, Notice, PageHeader, Skeleton, SourceBadge, TierBadge } from "./ui";
@@ -107,9 +107,9 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
                           <span className="block truncate text-sm font-medium text-zinc-950">{r.name}</span>
                           <span className="block truncate text-xs text-zinc-600">{r.headline}</span>
                         </span>
-                        {r.score !== null && <ScoreRing score={r.score} size={32} />}
+                        <DualScores profile={r.score} resume={r.resumeScore} size={32} compact />
                       </button>
-                      <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{typeof r.resumeScore === "number" && <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-700">CV {r.resumeScore} · Profile {r.aiScore ?? r.score ?? "–"}</span>}{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
+                      <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
                       {!canEdit ? null : (
                         <label className="mt-1.5 block"><span className="sr-only">Move {r.name}</span>
                           <select value={r.stage} onChange={(e) => (e.target.value === "rejected" ? setReject(r) : void move(r, e.target.value))} className="h-7 w-full rounded-md border border-zinc-200 bg-white px-1 text-xs">

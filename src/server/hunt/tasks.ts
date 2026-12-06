@@ -10,7 +10,7 @@ import { taskWhere, type Viewer } from "@/server/access";
 import { personKey } from "@/server/naukri/schema";
 import { factsFromParsed } from "./facts";
 import { configuredFilters, filtersFromPlan, filtersSchema, limitsSchema, toSearchFill, type SearchFilters, type TaskLimits } from "./filters";
-import { ensureRubric, evaluateAndStore, recordEvent, resolveCandidate } from "./store";
+import { ensureRubric, evaluateAndStore, recordEvent, refreshSeenLink, resolveCandidate } from "./store";
 
 /** An extension counts as connected only while its heartbeat is fresh. */
 /** A task is found by id inside the caller's scope: a bare organization id (trusted internal use) or a viewer (HRs see only their own tasks). */
@@ -172,21 +172,16 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
     }
     if (task.capturedCount + captured >= limits.maxCandidates) break;
     const key = personKey({ fullName: parsed.fullName, currentCompany: parsed.currentCompany, expYears: parsed.expYears });
-    // The identity of a card is the PERSON (name + normalised company + experience), never the card's own text or link: the same person shows up
-    // with different snippets, highlights and links under different searches, and must stay one candidate with one score.
-    const cardKey = key.slice(0, 80);
+    const cardKey = card.cardKey?.slice(0, 80) || key;
     // One card at a time per (task, card): an advisory lock makes concurrent deliveries of the same card (two page agents, a retry racing
     // the original) wait for each other, so a person is never created twice and counters are never inflated.
     const outcome = await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${taskId}:${cardKey}`}))`;
-        const exists = await tx.capturedCandidate.findUnique({ where: { taskId_cardKey: { taskId, cardKey } }, select: { id: true, rawText: true } });
+        const exists = await tx.capturedCandidate.findUnique({ where: { taskId_cardKey: { taskId, cardKey } }, select: { id: true, candidateId: true } });
         if (exists) {
-          // Already delivered earlier. A later sighting with clearly MORE information (another search showed more of the profile) refreshes the
-          // stored text and queues ONE re-evaluation; a thinner or equal sighting changes nothing, so the score cannot drift between searches.
-          if (richerText(card.rawText, exists.rawText)) {
-            await tx.capturedCandidate.update({ where: { id: exists.id }, data: { rawText: card.rawText.slice(0, 6000), parsed: json(parsed), aiStatus: "pending", attempts: 0, aiError: null } });
-          }
+          // Already delivered earlier. The link of THIS sighting is still the freshest one: keep the saved current link up to date.
+          if (exists.candidateId && card.profileUrl && /^https?:/.test(card.profileUrl)) await refreshSeenLink(tx, { organizationId: task.organizationId, candidateId: exists.candidateId, source: "naukri", url: card.profileUrl });
           return null;
         }
         const resolved = await resolveCandidate(
@@ -194,6 +189,7 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
             organizationId: task.organizationId,
             source: "naukri",
             externalId: key,
+            jobId: task.jobId,
             name: parsed.fullName,
             profileUrl: card.profileUrl && /^https?:/.test(card.profileUrl) ? card.profileUrl : null,
             company: parsed.currentCompany || null,
@@ -203,7 +199,7 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
           },
           tx,
         );
-        const before = await tx.candidate.findUniqueOrThrow({ where: { id: resolved.candidateId }, select: { primarySource: true, headline: true, location: true, skills: true, fullProfile: true, profileText: true } });
+        const before = await tx.candidate.findUniqueOrThrow({ where: { id: resolved.candidateId }, select: { primarySource: true, headline: true, location: true, skills: true, fullProfile: true } });
         if (!before.fullProfile) {
           const own = before.primarySource === "naukri";
           await tx.candidate.update({
@@ -216,8 +212,7 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
               experienceYears: parsed.expYears >= 0 ? parsed.expYears : undefined,
               ctc: parsed.currentCtcLpa >= 0 ? `${parsed.currentCtcLpa} LPA` : undefined,
               noticePeriod: parsed.noticeDays >= 0 ? parsed.noticePeriod : undefined,
-              // The richest text ever seen is kept: a thinner card from another search never replaces it.
-              profileText: richerText(card.rawText, before.profileText ?? "") || !before.profileText ? card.rawText.slice(0, 6000) : undefined,
+              profileText: card.rawText.slice(0, 6000),
               lastIngestedAt: new Date(),
             },
           });
@@ -240,11 +235,9 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
     captured += 1;
   }
 
-  // New candidates are waiting: an AI queue that had finished starts again by itself (a Paused / Stopped queue is the recruiter's choice and stays).
-  const rearm = captured > 0 && task.aiState === "completed";
   const updated = await prisma.sourcingTask.update({
     where: { id: taskId },
-    data: { ...(rearm ? { aiState: "running" } : {}), capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) } },
+    data: { capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) } },
     select: { capturedCount: true, pagesDone: true },
   });
   await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates } });
@@ -252,24 +245,6 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
   return { captured, duplicates, skipped, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
 }
 
-
-/** True when `next` carries clearly more information than `prev` (30 % longer and at least 120 characters more). */
-export function richerText(next: string, prev: string): boolean {
-  return richerLen(next.length, prev.length);
-}
-export function richerLen(next: number, prev: number): boolean {
-  return next >= prev * 1.3 && next - prev >= 120;
-}
-
-/**
- * Whether a candidate who already has a trustworthy score for this job needs no new evaluation: the score came from the AI under the CURRENT
- * rubric version and the text now at hand is not clearly richer than what was scored. Keeps the score of one person stable across searches.
- */
-export function alreadyScoredEnough(prev: { status: string; model: string | null; rubricVersion: number | null; scoredTextLen: number | null } | null, rubricVersion: number, textLen: number): boolean {
-  if (!prev || prev.status !== "completed" || !prev.model?.startsWith("ai:") || prev.rubricVersion !== rubricVersion) return false;
-  if (prev.scoredTextLen === null) return textLen <= 0;
-  return !richerLen(textLen, prev.scoredTextLen);
-}
 
 // ------------------------------------------------------------------------------------------------------- AI queue
 
@@ -292,17 +267,6 @@ export async function processAnalysisBatch(taskId: string, scope: Scope, opts: {
   const one = async (row: (typeof batch)[number]) => {
     try {
       const parsed = (row.parsed ?? parseCard(row.rawText)) as ReturnType<typeof parseCard>;
-      // Seen before under another search and already scored by the AI under this rubric: keep that score (no new, possibly different, judgement).
-      const prev = await prisma.matchScore.findUnique({ where: { jobId_candidateId: { jobId: job.id, candidateId: row.candidateId! } }, select: { status: true, model: true, rubricVersion: true, latestEvaluationId: true } });
-      if (prev?.latestEvaluationId) {
-        const ev = await prisma.candidateEvaluation.findUnique({ where: { id: prev.latestEvaluationId }, select: { dimensions: true } });
-        const meta = (ev?.dimensions as { _meta?: { textLen?: number } } | null)?._meta;
-        if (alreadyScoredEnough({ status: prev.status, model: prev.model, rubricVersion: prev.rubricVersion, scoredTextLen: typeof meta?.textLen === "number" ? meta.textLen : null }, rubric.version, row.rawText.length)) {
-          await prisma.capturedCandidate.update({ where: { id: row.id }, data: { aiStatus: "done", analyzedAt: new Date(), aiError: null, attempts: { increment: 1 } } });
-          processed += 1;
-          return;
-        }
-      }
       // The AI judges this card against the JD and rubric (the HR's own key first); the labelled rule engine is the fallback.
       const r = await evaluateAndStore({ job, rubric, candidateId: row.candidateId!, facts: factsFromParsed(parsed, row.rawText) });
       if (r.aiError) ruleFallbacks += 1;

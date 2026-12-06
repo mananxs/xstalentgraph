@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 const path = require("path"), http = require("http"), fs = require("fs");
 let pass = 0, fail = 0;
 const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
-const pages = { "/": "page-paged.html", "/login": "page-login.html", "/captcha": "page-captcha.html" };
+const pages = { "/": "page-paged.html", "/login": "page-login.html", "/captcha": "page-captcha.html", "/search": "page-search.html", "/nosearch": "page-login.html" };
 const srv = http.createServer((q, r) => { const f = pages[q.url.split("?")[0]] ?? "page-paged.html"; r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, f))); }).listen(4031);
 
 async function open(url, runInit) {
@@ -135,6 +135,19 @@ const RUN = (over = {}) => ({ taskId: "t1", state: "running", limits: { maxPages
   await t.send({ type: "AGENT_RUN" });
   await t.page.waitForFunction(() => window.__store["agent.run"]?.state === "completed", null, { timeout: 60000 }).catch(() => {});
   ok((await t.msgs("AGENT_CAPTURE")).length === 2 && (await t.run()).state === "completed", "the platform's limit-reached answer stops the run");
+  await t.browser.close();
+
+  // ---- automatic sourcing: the form's own Search button is pressed once; decoys (disabled, inside a card, other labels) are never touched
+  t = await open("http://localhost:4031/search");
+  await t.page.waitForTimeout(400);
+  const sub = await t.send({ type: "AGENT_SUBMIT_SEARCH" });
+  await t.page.waitForTimeout(400);
+  ok(sub.ok === true && (await t.page.evaluate(() => window.__clicked)) === 1, "AGENT_SUBMIT_SEARCH presses the real Search button exactly once", JSON.stringify(sub));
+  await t.browser.close();
+  t = await open("http://localhost:4031/nosearch");
+  await t.page.waitForTimeout(300);
+  const none = await t.send({ type: "AGENT_SUBMIT_SEARCH" });
+  ok(none.ok === false && /Search button/.test(none.error ?? ""), "no Search button on the page: reported, nothing clicked", JSON.stringify(none));
   await t.browser.close();
 
   console.log(`\n${pass} passed, ${fail} failed`);

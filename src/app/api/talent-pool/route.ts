@@ -24,7 +24,7 @@ export async function GET(request: Request): Promise<Response> {
       prisma.candidate.count({ where }),
       prisma.candidate.findMany({
         where, take: limit, skip: offset, orderBy: { updatedAt: "desc" },
-        select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true }, take: 6 }, id: true, name: true, login: true, headline: true, location: true, experienceYears: true, primarySource: true, sources: true, skills: true, _count: { select: { resumes: true } }, matchScores: { where: { job: jobScope(recruiter) }, select: { id: true, score: true, tier: true, stage: true, job: { select: { id: true, title: true } } } } },
+        select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, location: true, experienceYears: true, primarySource: true, sources: true, skills: true, _count: { select: { resumes: true } }, matchScores: { where: { job: jobScope(recruiter) }, select: { id: true, score: true, tier: true, stage: true, job: { select: { id: true, title: true } } } } },
       }),
     ]);
     return NextResponse.json({

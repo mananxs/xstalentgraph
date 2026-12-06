@@ -1,6 +1,6 @@
 /**
  * Sourcing agent, page side. Runs inside the Resdex tab the recruiter is already logged into and works only through what that page
- * shows: it reads result cards, clicks the pagination control, and reads form values back. It does NOT open profiles, use an
+ * shows: it reads result cards, clicks the Search button (automatic sourcing) and the pagination control, and reads form values back. It does NOT open profiles, use an
  * API, read cookies or tokens, or send anything to Naukri beyond the clicks a person would make on the results pager.
  *
  * Everything that must survive a page reload / worker restart lives in chrome.storage.local under "agent.run".
@@ -96,6 +96,17 @@ export function currentPageNumber(): number | null {
   const active = document.querySelector<HTMLElement>('[aria-current="page"],[class*="pagination" i] [class*="active" i],[class*="pager" i] [class*="active" i],[class*="pagination" i] [class*="selected" i]');
   const n = Number(txt(active?.textContent));
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/** The form's own Search button: a visible, enabled button labelled "Search" (or similar) that is not inside a candidate card. */
+export function findSearchButton(): HTMLElement | null {
+  const cardEls = findCards();
+  const label = (el: HTMLElement) => txt(el.textContent || (el as HTMLInputElement).value || el.getAttribute("aria-label")).toLowerCase();
+  const all = [...document.querySelectorAll<HTMLElement>('button,[role="button"],input[type="submit"],input[type="button"],a[role="button"]')].filter(
+    (el) => !el.closest(`[${PILL_HOST_ATTR}]`) && !cardEls.some((c) => c.contains(el)) && shown(el) && !disabled(el),
+  );
+  const good = all.filter((el) => /^(search|search candidates|search resumes|search now|find candidates)$/.test(label(el)));
+  return good.find((el) => (el as HTMLButtonElement).type === "submit") ?? good[0] ?? null;
 }
 
 /** The pager's "next" control. Never something inside a candidate card. */
@@ -336,6 +347,17 @@ if (!window.__xsHuntAgent) {
         void runSourcing();
         sendResponse({ ok: true });
         break;
+      case "AGENT_SUBMIT_SEARCH": {
+        // Presses the form's own Search button, once. The answer is sent first because the page may navigate right after the click.
+        const btn = findSearchButton();
+        if (!btn) {
+          sendResponse({ ok: false, error: "The Search button was not found on this Resdex page." });
+          break;
+        }
+        sendResponse({ ok: true });
+        setTimeout(() => btn.click(), 80);
+        break;
+      }
       default:
         return false;
     }

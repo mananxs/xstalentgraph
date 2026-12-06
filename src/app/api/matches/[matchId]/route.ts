@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ matchId: string }> };
 
 async function loadMatch(id: string, viewer: Viewer) {
-  const match = await prisma.matchScore.findFirst({ where: { id, job: jobScope(viewer) }, include: { candidate: { select: { id: true, name: true, headline: true, primarySource: true, sources: true, profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true }, take: 6 } } }, job: { select: { id: true, title: true } } } });
+  const match = await prisma.matchScore.findFirst({ where: { id, job: jobScope(viewer) }, include: { candidate: { select: { id: true, name: true, headline: true, primarySource: true, sources: true, profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 } } }, job: { select: { id: true, title: true } } } });
   if (!match) throw new ApiError(404, "Candidate not found.");
   return match;
 }
