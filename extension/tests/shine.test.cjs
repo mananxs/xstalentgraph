@@ -49,11 +49,21 @@ const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minE
   const empty = await send({ type: "AGENT_VERIFY_FILTERS", fill: PLAN, filled: {} });
   ok(empty.fields.anyKeywords.status === "failed" && empty.fields.location.status === "failed", "nothing typed = failed, never 'applied'");
 
+  // Shine's tag widget refusing synthetic Enter: the form's own field is set, but it is reported as "attention", never "applied"
+  await load("/form?nochip");
+  const rep2 = await send({ type: "FILL_RESDEX_SEARCH", fields: { ...PLAN, locations: [], designations: [], excludeKeywords: [] } });
+  const hiddenVal = await page.$eval("#id_any_keyword ~ input[type=hidden]", (e) => e.value);
+  ok(hiddenVal === "Python,Kafka", "fallback writes the form's own field when no chip appears", hiddenVal);
+  const ver2 = await send({ type: "AGENT_VERIFY_FILTERS", fill: { ...PLAN, locations: [], designations: [], excludeKeywords: [] }, filled: Object.fromEntries(rep2.fields.map((f) => [f.key, f.status])) });
+  ok(ver2.fields.anyKeywords.status === "attention", "field-only keywords are 'attention', not 'applied'", JSON.stringify(ver2.fields.anyKeywords));
+
   await load("/recruiter/search/advanced/?suid=abc&page=3");
   const rc = await send({ type: "AGENT_READ_CARDS" });
   ok(rc.cards.length === 2 && rc.page === 3 && rc.hasNext === true, "results: 2 cards read from page data, page 3, has next", JSON.stringify({ n: rc.cards?.length, p: rc.page }));
   ok(rc.cards[0].externalId === "687b90d3418542effba680ed" && /candidate_id=687b90d3418542effba680ed/.test(rc.cards[0].profileUrl), "Shine id + the profile link of this search");
   ok(!/99999|9999900000|SECRET|csrf/i.test(JSON.stringify(rc)), "no phone number or page token ever leaves the page");
+  ok(!/hiq=/.test(rc.cards[0].profileUrl) && rc.cards[0].profileUrl.length < 200, "the stored link drops Shine's long highlight list (hiq)");
+  ok(JSON.stringify(rc.searchTerms) === JSON.stringify(["snowflake", "python"]), "reports what Shine says the results were searched with");
   ok((await send({ type: "AGENT_SESSION" })).session === "signed_in", "results page = signed in");
 
   await load("/login");

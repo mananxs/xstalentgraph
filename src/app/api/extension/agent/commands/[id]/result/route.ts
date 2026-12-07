@@ -51,12 +51,13 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
     if (command.type === "apply_filters") {
       if (result.status === "done" && result.fields) {
         const applied = Object.values(result.fields).filter((f) => f.status === "applied").length;
+        const siteName = limitsSchema.safeParse(command.task.limits).data?.source === "shine" ? "Shine" : "Naukri";
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { filterReport: result.fields as unknown as Prisma.InputJsonValue, filtersAppliedAt: applied > 0 ? new Date() : null } });
-        await taskEvent(taskId, "filters", `Filters checked on Naukri: ${applied} applied, ${Object.values(result.fields).filter((f) => f.status !== "applied").length} not fully applied`);
+        await taskEvent(taskId, "filters", `Filters checked on ${siteName}: ${applied} applied, ${Object.values(result.fields).filter((f) => f.status !== "applied").length} not fully applied`);
         // Automatic sourcing: the search was filled, read back and submitted by the extension; the results are on screen, so sourcing starts now.
         if (limitsSchema.safeParse(command.task.limits).data?.auto && applied > 0) {
           if (result.submitted === false) {
-            await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: "The search was filled but the Search button could not be found on the Resdex page. Press Search yourself; sourcing will not start until you do." } });
+            await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: `The search was filled but the Search button could not be found on the ${siteName} page. Press Search yourself; sourcing will not start until you do.` } });
             await taskEvent(taskId, "error", "Automatic sourcing paused: the Search button was not found");
           } else {
             await controlSourcing(taskId, recruiter, "start", { skipFilters: true })
@@ -74,7 +75,10 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
         if (limitsSchema.safeParse(command.task.limits).data?.auto) await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: `Automatic sourcing is waiting: ${why}` } });
       }
     } else if (command.type === "check_session") {
-      if (result.session) await prisma.extensionConnection.updateMany({ where: { recruiterId: recruiter.id }, data: { naukriState: result.session, naukriCheckedAt: new Date() } });
+      if (result.session) {
+        const shine = (command.payload as { source?: string } | null)?.source === "shine";
+        await prisma.extensionConnection.updateMany({ where: { recruiterId: recruiter.id }, data: shine ? { shineState: result.session, shineCheckedAt: new Date() } : { naukriState: result.session, naukriCheckedAt: new Date() } });
+      }
     } else if (command.type.endsWith("_sourcing")) {
       if (result.status === "failed") {
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: result.error ?? "The extension could not run this command.", sourcingState: command.type === "start_sourcing" ? "stopped" : undefined } });

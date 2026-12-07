@@ -38,6 +38,7 @@ export function detectShineSession(): ShineSession {
 /* ───────────────────────────── cards + paging ───────────────────────────── */
 
 interface Page {
+  searchTerms: string[];
   cards: ShineCard[];
   page: number;
   totalPages: number;
@@ -51,8 +52,8 @@ export function readPage(): Page {
     if (id && /^https?:/i.test(a.href) && !links[id]) links[id] = a.href;
   });
   const ctx = readShineContext(document.getElementById("srp-context")?.textContent ?? "", links);
-  if (!ctx) return { cards: [], page: 1, totalPages: 1 };
-  return { cards: ctx.cards, page: ctx.currentPage, totalPages: ctx.totalPages };
+  if (!ctx) return { searchTerms: [], cards: [], page: 1, totalPages: 1 };
+  return { searchTerms: ctx.searchTerms, cards: ctx.cards, page: ctx.currentPage, totalPages: ctx.totalPages };
 }
 
 /** The same search, next page. */
@@ -71,33 +72,65 @@ const setNative = (el: HTMLInputElement, value: string) => {
 const key = (el: HTMLElement, type: "keydown" | "keypress" | "keyup", k: string, code: number) =>
   el.dispatchEvent(new KeyboardEvent(type, { key: k, code: k === "Enter" ? "Enter" : k, keyCode: code, which: code, bubbles: true, cancelable: true }));
 
-/** Shine's keyword boxes turn what is typed into chips (tags). The chips are what Shine searches with, so they are what is read back. */
-function tagsOf(inputId: string): string[] {
-  const input = document.getElementById(inputId);
-  const wrap = input?.closest(".cls_tagger_parent");
-  if (!wrap) return [];
-  const chips = [...wrap.querySelectorAll<HTMLElement>(".cls_tag[data-tag-value]")].map((t) => txt(t.getAttribute("data-tag-value")));
-  const hidden = wrap.querySelector<HTMLInputElement>('input[type="hidden"]')?.value ?? "";
-  return [...new Set([...chips, ...hidden.split(",").map(txt)].filter(Boolean))];
+/** Shine's keyword boxes turn what is typed into chips (tags). `chips` are what the person sees; `hidden` is the form's own field that is submitted. */
+function tagsOf(inputId: string): { chips: string[]; hidden: string[] } {
+  const wrap = document.getElementById(inputId)?.closest(".cls_tagger_parent");
+  if (!wrap) return { chips: [], hidden: [] };
+  const chips = [...wrap.querySelectorAll<HTMLElement>(".cls_tag[data-tag-value]")].map((t) => txt(t.getAttribute("data-tag-value"))).filter(Boolean);
+  const hidden = (wrap.querySelector<HTMLInputElement>('input[type="hidden"]')?.value ?? "").split(",").map(txt).filter(Boolean);
+  return { chips: [...new Set(chips)], hidden: [...new Set(hidden)] };
 }
+const allTags = (inputId: string) => {
+  const t = tagsOf(inputId);
+  return [...new Set([...t.chips, ...t.hidden])];
+};
 
-async function addTag(inputId: string, value: string): Promise<boolean> {
-  const input = document.getElementById(inputId) as HTMLInputElement | null;
-  if (!input) return false;
-  const has = () => tagsOf(inputId).some((t) => norm(t) === norm(value));
-  if (has()) return true;
+const typeInto = async (input: HTMLInputElement, value: string) => {
   input.focus();
   setNative(input, value);
-  await sleep(220);
+  await sleep(450); // Shine's suggestion list opens as you type
+};
+const pressEnter = (input: HTMLInputElement) => {
   for (const t of ["keydown", "keypress", "keyup"] as const) key(input, t, "Enter", 13);
-  await sleep(260);
-  if (has()) return true;
-  // Some builds commit on a comma instead of Enter.
-  setNative(input, `${value},`);
+};
+
+/**
+ * Adds one keyword the way a person does, trying in order: Enter (turns the typed text into a chip), clicking the SAME word in Shine's suggestion
+ * list, a comma. Returns how it ended up: "chip" (shown as a chip), "field" (only the form's own submitted field holds it), or false.
+ */
+async function addTag(inputId: string, value: string): Promise<"chip" | "field" | false> {
+  const input = document.getElementById(inputId) as HTMLInputElement | null;
+  if (!input) return false;
+  const isChip = () => tagsOf(inputId).chips.some((t) => norm(t) === norm(value));
+  if (isChip()) return "chip";
+  await typeInto(input, value);
+  pressEnter(input);
+  await sleep(350);
+  if (isChip()) return "chip";
+  // The suggestion list: pick the entry that is exactly this word (never a different one).
+  const items = [...document.querySelectorAll<HTMLElement>("ul.ui-autocomplete li, .suggestion_div li")].filter((li) => shown(li));
+  const exact = items.find((li) => norm(txt(li.textContent)) === norm(value));
+  if (exact) {
+    const target = exact.querySelector<HTMLElement>("a") ?? exact;
+    for (const t of ["mouseover", "mousedown", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true }));
+    await sleep(350);
+    if (isChip()) return "chip";
+  }
+  // A comma also ends a keyword on some builds.
+  await typeInto(input, `${value},`);
   for (const t of ["keydown", "keypress", "keyup"] as const) key(input, t, ",", 188);
-  await sleep(260);
-  if (!has()) setNative(input, ""); // never leave half-typed text behind
-  return has();
+  await sleep(350);
+  if (isChip()) return "chip";
+  setNative(input, "");
+  // Last resort: the form's own (hidden) field that is submitted. It is confirmed only by what Shine's results say they were searched with.
+  const hidden = input.closest(".cls_tagger_parent")?.querySelector<HTMLInputElement>('input[type="hidden"]');
+  if (hidden) {
+    const cur = hidden.value.split(",").map(txt).filter(Boolean);
+    if (!cur.some((t) => norm(t) === norm(value))) hidden.value = [...cur, value].join(",");
+    hidden.dispatchEvent(new Event("change", { bubbles: true }));
+    return "field";
+  }
+  return false;
 }
 
 function bootstrapTerms(q: string): string[] {
@@ -179,9 +212,14 @@ export async function fillShine(f: SearchFill): Promise<{ ok: boolean; error?: s
   const put = async (k: FillKey, label: string, id: string, list: string[]) => {
     if (!list.length) return;
     if (!document.getElementById(id)) return done(k, label, "missing", "no such box on this page");
-    const ok: string[] = [];
-    for (const v of list.slice(0, 15)) if (await addTag(id, v)) ok.push(v);
-    done(k, label, ok.length === list.slice(0, 15).length ? "filled" : ok.length ? "manual" : "manual", `${ok.length}/${Math.min(list.length, 15)} added`);
+    const how: Array<"chip" | "field"> = [];
+    for (const v of list.slice(0, 15)) {
+      const r = await addTag(id, v);
+      if (r) how.push(r);
+    }
+    const n = Math.min(list.length, 15);
+    const viaField = how.filter((h) => h === "field").length;
+    done(k, label, how.length === n ? "filled" : "manual", `${how.length}/${n} added${viaField ? ` (${viaField} only in the form's own field)` : ""}`);
   };
   if (f.booleanQuery.trim()) done("boolean", "Boolean query", "filled", "keywords from the Boolean query went into Shine's any / all boxes");
   await put("anyKeywords", "Any of these keywords", "id_any_keyword", any);
@@ -232,25 +270,30 @@ export function verifyShine(fill: SearchFill, claimed: Record<string, string> = 
     if (claimed[k] === "missing") return set(k, "unsupported", "This Shine form has no matching field");
     ok ? set(k, "applied", `Shine shows: ${shownText || expected}`) : set(k, "failed", `Expected "${expected}", Shine shows "${shownText || "nothing"}"`);
   };
-  const anyTags = tagsOf("id_any_keyword");
-  const allTags = tagsOf("id_all_keyword");
-  const excTags = tagsOf("id_exclude_keyword");
+  const anyT = tagsOf("id_any_keyword");
+  const allT = tagsOf("id_all_keyword");
+  const excT = tagsOf("id_exclude_keyword");
   const fromBool = !(fill.anyKeywords ?? []).length && !(fill.allKeywords ?? []).length ? bootstrapTerms(fill.booleanQuery) : [];
   const has = (tags: string[], k: string) => tags.some((t) => norm(t) === norm(k));
+  /** applied = shown as chips; attention = only in the form's own submitted field (confirmed after the search); failed = not there at all. */
+  const listVerdict = (k: string, list: string[], t: { chips: string[]; hidden: string[] }) => {
+    if (!list.length) return;
+    if (claimed[k] === "missing") return set(k, "unsupported", "This Shine form has no matching field");
+    const asChips = list.filter((x) => has(t.chips, x));
+    const inForm = list.filter((x) => has(t.chips, x) || has(t.hidden, x));
+    if (asChips.length === list.length) return set(k, "applied", `Shine shows: ${asChips.join(", ")}`);
+    if (inForm.length === list.length) return set(k, "attention", `Set in Shine's form field but not shown as chips. Checked again after the search from what Shine says it searched with.`);
+    set(k, "failed", `Expected "${list.join(", ")}", Shine shows "${[...t.chips, ...t.hidden].join(", ") || "nothing"}"`);
+  };
   if (fill.booleanQuery.trim()) {
     const want = [...(fill.anyKeywords ?? []), ...(fill.allKeywords ?? []), ...fromBool];
-    const got = want.filter((k) => has(anyTags, k) || has(allTags, k));
+    const got = want.filter((k) => has(anyT.chips, k) || has(allT.chips, k) || has(anyT.hidden, k) || has(allT.hidden, k));
     verdict("boolean", got.length > 0, got.join(", "), want.slice(0, 3).join(", "));
   }
-  for (const [k, list, tags] of [["anyKeywords", (fill.anyKeywords ?? []).slice(0, 15), anyTags], ["keywords", (fill.allKeywords ?? []).slice(0, 15), allTags], ["excludeKeywords", (fill.excludeKeywords ?? []).slice(0, 15), excTags]] as const) {
-    if (!list.length) continue;
-    const missing = list.filter((x) => !has(tags, x));
-    verdict(k, missing.length === 0, list.filter((x) => !missing.includes(x)).join(", "), list.join(", "));
-  }
-  if ((fill.designations ?? []).length) {
-    const tags = tagsOf("id_designation");
-    verdict("designation", (fill.designations ?? []).slice(0, 3).every((d) => has(tags, d)), tags.join(", "), (fill.designations ?? [])[0] ?? "");
-  }
+  listVerdict("anyKeywords", [...(fill.anyKeywords ?? []), ...fromBool].slice(0, 15), anyT);
+  listVerdict("keywords", (fill.allKeywords ?? []).slice(0, 15), allT);
+  listVerdict("excludeKeywords", (fill.excludeKeywords ?? []).slice(0, 15), excT);
+  if ((fill.designations ?? []).length) listVerdict("designation", (fill.designations ?? []).slice(0, 3), tagsOf("id_designation"));
   if (fill.locations.length) {
     const got = selectedLocations();
     const first = fill.locations[0] ?? "";
@@ -374,7 +417,7 @@ if (!window.__xsHuntShine) {
         break;
       case "AGENT_READ_CARDS": {
         const p = readPage();
-        sendResponse({ ok: true, cards: p.cards, page: p.page, hasNext: !!nextPageUrl() });
+        sendResponse({ ok: true, cards: p.cards, page: p.page, hasNext: !!nextPageUrl(), searchTerms: p.searchTerms });
         break;
       }
       case "FILL_RESDEX_SEARCH":

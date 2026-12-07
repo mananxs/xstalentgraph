@@ -151,21 +151,22 @@ export class HttpError extends Error {
 // ---------------------------------------------------------------------------------------------------- capture (extension)
 
 /** A card the page agent already structured (Shine reads its results from the page data, so nothing has to be guessed from text). */
+const cut = (max: number) => z.string().transform((v) => v.slice(0, max));
 export const incomingParsedSchema = z.object({
-  fullName: z.string().max(200),
-  currentRole: z.string().max(300).default(""),
-  currentCompany: z.string().max(300).default(""),
-  headline: z.string().max(400).default(""),
-  skills: z.array(z.string().max(60)).max(60).default([]),
+  fullName: cut(200),
+  currentRole: cut(300).default(""),
+  currentCompany: cut(300).default(""),
+  headline: cut(400).default(""),
+  skills: z.array(cut(60)).max(60).default([]),
   expYears: z.number().min(-1).max(70).default(-1),
   currentCtcLpa: z.number().min(-1).max(2000).default(-1),
   expectedCtcLpa: z.number().min(-1).max(2000).default(-1),
-  location: z.string().max(200).default(""),
-  noticePeriod: z.string().max(80).default(""),
+  location: cut(200).default(""),
+  noticePeriod: cut(80).default(""),
   noticeDays: z.number().min(-1).max(365).default(-1),
-  education: z.string().max(600).default(""),
-  previous: z.string().max(600).default(""),
-  prefLocations: z.string().max(300).default(""),
+  education: cut(900).default(""),
+  previous: cut(600).default(""),
+  prefLocations: cut(300).default(""),
 });
 
 export interface IncomingCard {

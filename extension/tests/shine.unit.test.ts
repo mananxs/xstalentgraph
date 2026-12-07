@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { decideShineSession, readShineContext, shineExperience, shineNextPageUrl, shineSalaryLpa } from "../src/shared/shine";
+import { cleanShineLink, decideShineSession, readShineContext, shineExperience, shineNextPageUrl, shineSalaryLpa } from "../src/shared/shine";
 
 // Invented people and numbers, shaped like the real Shine page data.
 const ctx = JSON.stringify({
@@ -43,6 +43,14 @@ describe("Shine page data", () => {
     assert.equal(d.cards[1]!.profileUrl, null);
   });
   it("garbage input is null", () => assert.equal(readShineContext("not json"), null));
+});
+
+describe("Shine links", () => {
+  it("drops the highlight list, keeps the token and ids", () => {
+    const u = cleanShineLink("https://recruiter.shine.com/recruiter/search/profile/TOK/?hiq=a%2Cb%2Cc&pg=1&candidate_id=abc123");
+    assert.ok(!u.includes("hiq"));
+    assert.ok(u.includes("TOK") && u.includes("candidate_id=abc123"));
+  });
 });
 
 describe("Shine numbers", () => {

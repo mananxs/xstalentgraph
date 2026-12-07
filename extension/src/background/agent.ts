@@ -279,6 +279,16 @@ export function createAgent(deps: AgentDeps) {
         const after = await sessionNow(site);
         if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `${S.name} stopped the search (${after.state.replace("_", " ")}). Sort it out yourself on the ${S.name} tab, then start again.` };
         if (cards === 0) return { status: "failed", error: `The search ran but no candidate cards appeared. Check the filters on the ${S.name} tab.` };
+        if (site === "shine") {
+          // Shine reports what the results were searched with. If none of OUR keywords is in it, the keyword boxes did not take: sourcing would read an unrelated list.
+          const wanted = [...(fill.anyKeywords ?? []), ...(fill.allKeywords ?? [])].filter(Boolean);
+          const read = await ask<{ searchTerms?: string[] }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
+          const used = (read?.searchTerms ?? []).map((t) => t.toLowerCase().replace(/[^a-z0-9+#.]/g, ""));
+          const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9+#.]/g, "");
+          if (wanted.length && used.length && !wanted.some((k) => used.some((u) => u.includes(norm(k)) || norm(k).includes(u)))) {
+            return { status: "failed", error: "Shine ran the search but without your keywords (its results were searched with different terms). Nothing was sourced. Check the keyword boxes on the Shine tab." };
+          }
+        }
         return { status: "done", fields: verify.fields, submitted: true, cards };
       }
       case "start_sourcing":

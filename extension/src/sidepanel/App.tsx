@@ -9,6 +9,7 @@ import AgentStatusCard from "./components/AgentStatusCard";
 import ResumeInbox from "./components/ResumeInbox";
 import LinkedInMode from "./components/LinkedInMode";
 import ModeChooser, { type Mode } from "./components/ModeChooser";
+import ShineMode from "./components/ShineMode";
 import ScoringToggle from "./components/ScoringToggle";
 import SearchSyncBar from "./components/SearchSyncBar";
 import { call, useActiveTab, useStorage } from "./lib";
@@ -69,7 +70,7 @@ export default function App() {
           <span className="max-w-[160px] truncate" title={config.user ? `${config.user.name ?? ""} <${config.user.email}> · ${config.baseUrl}` : config.baseUrl}>
             {config.user?.name || config.user?.email || "Connected"}
           </span>
-          {mode && <button className="rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-700" onClick={() => setMode(null)} title="Switch between Naukri and LinkedIn">{mode === "naukri" ? "Naukri" : "LinkedIn"} · switch</button>}
+          {mode && <button className="rounded bg-slate-200 px-1.5 py-0.5 font-medium text-slate-700" onClick={() => setMode(null)} title="Switch between Naukri, Shine and LinkedIn">{mode === "naukri" ? "Naukri" : mode === "shine" ? "Shine" : "LinkedIn"} · switch</button>}
           <button className="hover:text-rose-600" onClick={logout}>
             Log out
           </button>
@@ -78,7 +79,7 @@ export default function App() {
 
       <ResumeInbox />
 
-      {!mode ? <ModeChooser onPick={setMode} /> : mode === "linkedin" ? <LinkedInMode activeJob={activeJob} tabId={tabId} url={url} /> : <>
+      {!mode ? <ModeChooser onPick={setMode} /> : mode === "shine" ? <ShineMode activeJob={activeJob} /> : mode === "linkedin" ? <LinkedInMode activeJob={activeJob} tabId={tabId} url={url} /> : <>
       {!onResdex && (
         <p className="rounded-md bg-amber-50 p-2 text-[12px] text-amber-800">Switch to a resdex.naukri.com tab to score candidates.</p>
       )}

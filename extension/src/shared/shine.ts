@@ -124,7 +124,23 @@ export function shineCardFromRaw(c: Raw, position: number, profileUrl: string | 
   return { position, rawText, profileUrl, cardKey: `shine_${id}`, source: "shine", externalId: id, parsed };
 }
 
+/**
+ * A candidate link as stored: Shine's own link minus the highlight list (`hiq`, every search keyword again), which can make it very long and
+ * is useless for opening the profile. The encrypted token, search ids and candidate id stay.
+ */
+export function cleanShineLink(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.delete("hiq");
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 export interface ShinePageData {
+  /** The keywords Shine says this result page was searched with (page data "search_any_all"): what the search REALLY used. */
+  searchTerms: string[];
   cards: ShineCard[];
   candidateCount: number;
   currentPage: number;
@@ -144,9 +160,10 @@ export function readShineContext(jsonText: string, links: Record<string, string>
     return null;
   }
   const list = Array.isArray(d.candidates) ? (d.candidates as Raw[]) : [];
-  const cards = list.map((c, i) => shineCardFromRaw(c, i, links[str(c.id, 64)] ?? null)).filter((x): x is ShineCard => x !== null);
+  const cards = list.map((c, i) => shineCardFromRaw(c, i, links[str(c.id, 64)] ? cleanShineLink(links[str(c.id, 64)]!) : null)).filter((x): x is ShineCard => x !== null);
   const n = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : fallback);
-  return { cards, candidateCount: n(d.candidateCount, cards.length), currentPage: n(d.currentPage, 1), totalPages: n(d.totalPages, 1), resultsPerPage: n(d.resultsPerPage, 40) };
+  const searchTerms = typeof d.search_any_all === "string" ? d.search_any_all.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean) : [];
+  return { searchTerms, cards, candidateCount: n(d.candidateCount, cards.length), currentPage: n(d.currentPage, 1), totalPages: n(d.totalPages, 1), resultsPerPage: n(d.resultsPerPage, 40) };
 }
 
 /**

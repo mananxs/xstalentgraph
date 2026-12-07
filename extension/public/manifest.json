@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "XS-Hunt",
-  "version": "2.8.0",
+  "version": "2.8.2",
   "description": "XS-Hunt for Naukri Resdex and Shine Recruiter: your XS-Hunt workspace drives sourcing in your own signed-in recruiter session, scores candidates with your job rubric, and stores approved profiles and resumes.",
   "minimum_chrome_version": "116",
   "action": {

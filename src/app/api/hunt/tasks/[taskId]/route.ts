@@ -35,7 +35,12 @@ export async function PATCH(request: Request, context: Ctx): Promise<Response> {
     if (task.sourcingState === "running") throw new ApiError(409, "Pause or stop sourcing before changing filters.");
     const data: Prisma.SourcingTaskUpdateInput = {};
     if (input.filters !== undefined) Object.assign(data, { filters: filtersSchema.parse(input.filters) as unknown as Prisma.InputJsonValue, filterReport: {}, filtersAppliedAt: null });
-    if (input.limits !== undefined) data.limits = limitsSchema.parse(input.limits) as unknown as Prisma.InputJsonValue;
+    if (input.limits !== undefined) {
+      // The chosen site is kept unless the request names one: a stale browser tab must never switch a Shine task back to Naukri.
+      const asked = (input.limits ?? {}) as Record<string, unknown>;
+      const keep = limitsSchema.safeParse(task.limits).data?.source;
+      data.limits = limitsSchema.parse({ ...asked, source: asked.source ?? keep }) as unknown as Prisma.InputJsonValue;
+    }
     await prisma.sourcingTask.update({ where: { id }, data });
     await taskEvent(id, "filters", input.filters !== undefined ? "Filters edited (not applied on Naukri yet)" : "Limits edited");
     return NextResponse.json({ task: await taskView(id, recruiter) });

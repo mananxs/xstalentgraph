@@ -1,3 +1,11 @@
+## 2.8.2
+- Shine: keywords now go in through several routes (Enter, the suggestion list, a comma, and as a last resort the form's own field), and a keyword that is not shown as a chip is reported as "attention", never "applied".
+- Shine: after Search the extension compares what Shine says it searched with against your keywords; if none match it stops with a clear message instead of sourcing an unrelated list.
+- Shine: the stored profile link drops Shine's long highlight list (it could make the link too long to save and reject a whole page of candidates).
+
+## 2.8.1
+- Side panel: Shine Recruiter card on the first screen and its own Shine view (Shine session state, job, live Shine run, Open Shine, Check session). Naukri and Shine statuses are now separate; the Resdex-only options show only in Naukri mode.
+
 ## 2.8.0
 - **Shine Recruiter** as a second sourcing site, the same way as Naukri: pick Shine in XS-Hunt, press Start automatic sourcing, and the extension fills Shine's Find Candidates form from the JD, reads it back, presses Search Candidates, reads the result cards (from the page data, 40 per page) and moves through the pages by itself. Opens Shine in its own window when no Shine tab is open.
 - Reads career facts only. Phone numbers, tokens and cookies are never read, stored or sent; profiles are not opened and resumes are not downloaded (this costs "searches", not profile views).

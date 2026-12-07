@@ -27,7 +27,7 @@
 <script>
 // tag widgets: Enter commits a chip (like Shine's tagger)
 document.querySelectorAll('.cls_tagger_parent').forEach(w=>{const inp=w.querySelector('input[type=text]'),hid=w.querySelector('input[type=hidden]'),box=w.querySelector('.cls_tagger');
- inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&inp.value.trim()){const v=inp.value.trim().toLowerCase();const d=document.createElement('div');d.className='tag cls_tag';d.dataset.tagValue=v;d.textContent=v;box.appendChild(d);hid.value=[hid.value,v].filter(Boolean).join(',');inp.value='';e.preventDefault();}})});
+ inp.addEventListener('keydown',e=>{if(!location.search.includes('nochip')&&e.key==='Enter'&&inp.value.trim()){const v=inp.value.trim().toLowerCase();const d=document.createElement('div');d.className='tag cls_tag';d.dataset.tagValue=v;d.textContent=v;box.appendChild(d);hid.value=[hid.value,v].filter(Boolean).join(',');inp.value='';e.preventDefault();}})});
 document.getElementById('id_exclude_keywords').onclick=()=>{document.getElementById('exc').style.display='block'};
 // ms multi-select
 const drop=document.getElementById('msdrop');document.getElementById('msbtn').onclick=()=>{drop.style.display=drop.style.display==='none'?'block':'none'};
