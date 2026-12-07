@@ -8,20 +8,21 @@ import { parseNaukriResumeName } from "../src/shared/resumeName";
 
 type J = Record<string, any>;
 
-function fakeChrome(tabReply: (msg: J) => J, opts: { tabs?: any[] } = {}) {
+function fakeChrome(tabReply: (msg: J) => J, opts: { tabs?: any[]; url?: string } = {}) {
   const store: J = { config: { baseUrl: "http://platform.test", apiKey: "k" }, activeJob: { id: "11111111-1111-4111-8111-111111111111", title: "Java Developer", coreKeywords: [], mustHaveSkills: [] } };
   const sent: J[] = [];
   let windows = 0;
-  const tab = { id: 7, url: "https://resdex.naukri.com/", status: "complete", active: true };
+  const updates: J[] = [];
+  const tab = { id: 7, url: opts.url ?? "https://resdex.naukri.com/", status: "complete", active: true };
   const tabs = opts.tabs ?? [tab];
   const chromeFake: any = {
     storage: { local: { get: async (k: string | string[]) => (Array.isArray(k) ? Object.fromEntries(k.map((x) => [x, store[x]])) : { [k]: store[k] }), set: async (o: J) => void Object.assign(store, o), remove: async (k: string) => void delete store[k] } },
-    tabs: { query: async () => tabs, get: async () => tab, create: async () => tab, update: async () => tab, sendMessage: async (_i: number, msg: J) => { sent.push(msg); return tabReply(msg); } },
+    tabs: { query: async (q?: J) => tabs.filter((t) => !q?.url || String(t.url).startsWith(String(q.url).replace("*", ""))), get: async () => tab, create: async () => tab, update: async (_i: number, u: J) => { updates.push(u); return tab; }, sendMessage: async (_i: number, msg: J) => { sent.push(msg); return tabReply(msg); } },
     windows: { create: async () => { windows += 1; tabs.push(tab); return { tabs: [tab] }; } },
     scripting: { executeScript: async () => [] },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
   };
-  return { chromeFake, store, sent, windowsCreated: () => windows };
+  return { chromeFake, store, sent, updates, windowsCreated: () => windows };
 }
 const agentOf = (c: any) => createAgent({ chrome: c, fetch: (async () => Response.json({})) as unknown as typeof fetch, now: () => Date.now(), sleep: async () => {} });
 const cmd = (type: string, payload: J) => ({ id: "c1", taskId: "t1", messageId: "m1", type, payload, status: "pending" });
@@ -75,11 +76,60 @@ describe("automatic sourcing: apply_filters with submit", () => {
     assert.equal(r.submitted, undefined);
     assert.equal(f.sent.filter((m) => m.type === "AGENT_SUBMIT_SEARCH").length, 0);
   });
+  it("goes to a fresh search form by itself and waits for it: the recruiter never has to open or switch to Resdex", async () => {
+    let n = 0;
+    const f = fakeChrome(base("signed_in", { AGENT_SESSION: () => ({ ok: true, session: ++n < 3 ? "unknown" : "signed_in" }) }));
+    const r = await agentOf(f.chromeFake).execute(cmd("apply_filters", { filters, submit: true }) as never);
+    assert.deepEqual([r.status, r.submitted], ["done", true]);
+    assert.ok(f.updates.some((u) => /activeTab=advSrch/.test(String(u.url))), "taken to the search form");
+  });
   it("opens Resdex in a window of its own when no Resdex tab exists", async () => {
     const f = fakeChrome(base("signed_in"), { tabs: [] });
     await agentOf(f.chromeFake).execute(cmd("check_session", {}) as never).catch(() => null);
     await agentOf(f.chromeFake).execute(cmd("apply_filters", { filters }) as never);
     assert.equal(f.windowsCreated(), 1);
+  });
+});
+
+describe("Shine Recruiter: the same agent protocol on another site", () => {
+  const shineTab = { url: "https://recruiter.shine.com/recruiter/search/advanced/?suid=abc" };
+  const shine = (session: string, over: Partial<Record<string, (m: J) => J>> = {}) => (m: J): J => {
+    if (over[m.type]) return over[m.type]!(m);
+    switch (m.type) {
+      case "AGENT_SESSION": return { ok: true, session };
+      case "FILL_RESDEX_SEARCH": return { ok: true, fields: [{ key: "anyKeywords", status: "filled" }] };
+      case "AGENT_VERIFY_FILTERS": return { ok: true, fields: { anyKeywords: { status: "applied" } } };
+      case "AGENT_SUBMIT_SEARCH": return { ok: true };
+      case "AGENT_READ_CARDS": return { ok: true, cards: [{ rawText: "Asha Verma", profileUrl: null }] };
+      default: return { ok: true };
+    }
+  };
+  it("takes the Shine tab to Shine's own fresh search form, fills, verifies and presses Search Candidates once", async () => {
+    const f = fakeChrome(shine("signed_in"), { url: shineTab.url });
+    const r = await agentOf(f.chromeFake).execute(cmd("apply_filters", { source: "shine", filters, submit: true }) as never);
+    assert.deepEqual([r.status, r.submitted, r.cards], ["done", true, 1]);
+    assert.ok(f.updates.some((u) => u.url === "https://recruiter.shine.com/advancedsearch/"), "taken to Shine's form, never Resdex's");
+    assert.equal(f.sent.filter((m) => m.type === "AGENT_SUBMIT_SEARCH").length, 1);
+  });
+  it("opens Shine (not Resdex) in a window of its own when no Shine tab exists", async () => {
+    const f = fakeChrome(shine("signed_in"), { tabs: [], url: "https://recruiter.shine.com/" });
+    await agentOf(f.chromeFake).execute(cmd("apply_filters", { source: "shine", filters }) as never);
+    assert.equal(f.windowsCreated(), 1);
+  });
+  it("never submits into a Shine login page", async () => {
+    const f = fakeChrome(shine("signed_out"), { url: shineTab.url });
+    const r = await agentOf(f.chromeFake).execute(cmd("apply_filters", { source: "shine", filters, submit: true }) as never);
+    assert.equal(r.status, "failed");
+    assert.match(String(r.error), /Shine is not ready/);
+    assert.equal(f.sent.filter((m) => m.type === "AGENT_SUBMIT_SEARCH").length, 0);
+  });
+  it("a Resdex command never touches the Shine tab, and the heartbeat reports both sites", async () => {
+    const f = fakeChrome(shine("signed_in"), { url: shineTab.url });
+    const a = agentOf(f.chromeFake);
+    const r = await a.execute(cmd("check_session", {}) as never); // naukri (default): no Resdex tab exists
+    assert.equal(r.session, "no_tab");
+    const s = await a.execute(cmd("check_session", { source: "shine" }) as never);
+    assert.equal(s.session, "signed_in");
   });
 });
 

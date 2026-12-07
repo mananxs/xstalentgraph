@@ -22,7 +22,7 @@ import { Modal } from "../Modal";
 import { ChipInput } from "../ChipInput";
 
 type Tab = "candidates" | "rubric";
-const PLATFORMS = ["naukri", "linkedin", "github", "cutshort"] as const;
+const PLATFORMS = ["naukri", "shine", "linkedin", "github", "cutshort"] as const;
 const TOGGLE_KEY = "xshunt:platforms";
 
 export function JobWorkspace({ jobId }: { jobId: string }) {
@@ -84,7 +84,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   }, [conn?.connected, load]);
 
   const works = (id: string): boolean => {
-    if (id === "naukri") return true; // the extension integration is real; its live state is shown next to the toggle
+    if (id === "naukri" || id === "shine") return true; // extension-driven sites: their live state is shown next to the toggle
     return integrations.find((i) => i.id === id)?.status === "connected";
   };
   const toggle = (id: string) => {
@@ -137,7 +137,8 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
               {menu && (
                 <div role="menu" className="absolute right-0 z-30 mt-1 w-72 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg">
                   {enabled.includes("naukri") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Naukri (your Resdex session)</span><span className="text-xs text-zinc-500">{naukriNote}</span></button>}
-                  {enabled.some((s) => s !== "naukri") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setClassic(true); }}><span className="text-sm font-medium text-zinc-950">{enabled.filter((s) => s !== "naukri").map((s) => SOURCE_LABEL[s]).join(" / ")} search</span><span className="text-xs text-zinc-500">Searches public profiles from this platform</span></button>}
+                  {enabled.includes("shine") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Shine (your Recruiter session)</span><span className="text-xs text-zinc-500">Reads the results of your signed-in Shine Recruiter search</span></button>}
+                  {enabled.some((s) => s !== "naukri" && s !== "shine") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setClassic(true); }}><span className="text-sm font-medium text-zinc-950">{enabled.filter((s) => s !== "naukri" && s !== "shine").map((s) => SOURCE_LABEL[s]).join(" / ")} search</span><span className="text-xs text-zinc-500">Searches public profiles from this platform</span></button>}
                   {enabled.length === 0 && <p className="px-3 py-2 text-xs text-zinc-500">Turn on at least one sourcing platform below.</p>}
                 </div>
               )}
@@ -160,7 +161,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
                 <label key={id} className={`flex items-center gap-1.5 text-sm ${ok ? "text-zinc-800" : "text-zinc-400"}`} title={ok ? undefined : "Not connected. Set it up under Integrations."}>
                   <input type="checkbox" className="size-4 accent-[#4f46e5]" checked={enabled.includes(id)} disabled={!ok} onChange={() => toggle(id)} aria-label={`Use ${SOURCE_LABEL[id]} for sourcing`} />
                   {SOURCE_LABEL[id]}
-                  {id === "naukri" && <span className={`size-1.5 rounded-full ${conn?.connected ? (conn.naukri === "signed_in" ? "bg-emerald-500" : "bg-amber-500") : "bg-zinc-300"}`} aria-hidden="true" />}
+                  {(id === "naukri" || id === "shine") && <span className={`size-1.5 rounded-full ${conn?.connected ? ((id === "shine" ? conn.shine : conn.naukri) === "signed_in" ? "bg-emerald-500" : "bg-amber-500") : "bg-zinc-300"}`} aria-hidden="true" />}
                 </label>
               );
             })}

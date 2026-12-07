@@ -58,6 +58,9 @@ chrome.runtime.onInstalled.addListener(async () => {
   // Inject into Resdex tabs that were already open before install/update.
   const tabs = await chrome.tabs.query({ url: "https://resdex.naukri.com/*" }).catch(() => []);
   for (const t of tabs) if (t.id) await injectContent(t.id);
+  // The same for Shine Recruiter tabs that were already open.
+  const shineTabs = await chrome.tabs.query({ url: "https://recruiter.shine.com/*" }).catch(() => []);
+  for (const t of shineTabs) if (t.id) await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["shine.js"] }).catch(() => {});
 });
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarm();

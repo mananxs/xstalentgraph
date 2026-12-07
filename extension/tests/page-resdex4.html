@@ -1,0 +1,14 @@
+<!doctype html><html><body>
+<form name="v3-adv">
+<div class="keywords form-field empty"><div class="field-head"><label for="keywordDD" class="lbl">Keywords</label>
+<div class="toggle-switch-wrap"><label class="ts-switch boolean-toggle off" for="booleanKeywordsSearch" data-checked="false"><input name="booleanKeywordsSearch" id="booleanKeywordsSearch" class="ts-cb" type="checkbox" role="switch" aria-label="Boolean off" style="position:absolute;opacity:0;width:1px;height:1px"><span class="ts-track" style="display:inline-block;width:30px;height:14px;background:#ccc"></span></label><span class="toggle-switch-label">Boolean off</span></div></div>
+<div id="keywordDD"><input name="boolKeywords" role="combobox" placeholder="Enter keywords like skills, designation and company"></div></div>
+<div class="designations form-field"><div class="field-head"><label for="designationDD" class="lbl">Designation</label>
+<div class="toggle-switch-wrap"><label class="ts-switch off" for="booleanDesignationsSearch" data-checked="false"><input name="booleanDesignationsSearch" id="booleanDesignationsSearch" class="ts-cb" type="checkbox" role="switch" aria-label="Boolean off" style="position:absolute;opacity:0;width:1px;height:1px"><span class="ts-track" style="display:inline-block;width:30px;height:14px;background:#ccc"></span></label><span class="toggle-switch-label">Boolean off</span></div></div></div>
+<button id="adv-search-btn" type="submit" class="adv-search-but">Search candidates</button>
+</form>
+<script>
+const lab=document.querySelector('label[for=booleanKeywordsSearch]'),cb=document.getElementById('booleanKeywordsSearch');
+cb.addEventListener('change',()=>{lab.dataset.checked=cb.checked;lab.className='ts-switch boolean-toggle '+(cb.checked?'on':'off');cb.setAttribute('aria-label',cb.checked?'Boolean on':'Boolean off');document.querySelector('.keywords .toggle-switch-label').textContent=cb.checked?'Boolean on':'Boolean off'});
+window.__submitted=0;document.querySelector('form').addEventListener('submit',e=>{e.preventDefault();window.__submitted++});
+</script></body></html>

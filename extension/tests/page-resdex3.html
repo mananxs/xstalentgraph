@@ -1,0 +1,10 @@
+<!doctype html><html><body>
+<h1>Search candidates</h1>
+<div style="display:flex;justify-content:space-between;width:600px"><label>Keywords</label>
+  <div id="bwrap"><span id="blabel">Boolean off</span><div id="knob" class="toggle-switch" style="display:inline-block;width:30px;height:14px;background:#ccc"></div></div></div>
+<input id="kw" placeholder="Enter keywords like skills, designation and company" style="width:500px">
+<div style="margin-top:10px"><input id="emin" placeholder="Min experience"> to <input id="emax" placeholder="Max experience"></div>
+<script>
+window.__on = false;
+document.getElementById("knob").addEventListener("click", () => { window.__on = !window.__on; document.getElementById("blabel").textContent = window.__on ? "Boolean on" : "Boolean off"; });
+</script></body></html>

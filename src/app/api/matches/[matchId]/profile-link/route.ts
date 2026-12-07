@@ -62,6 +62,7 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
           throw e;
         }
       case "recover": {
+        if (link.source === "shine") throw new ApiError(409, "Automatic recovery is not available for Shine candidates yet. Search the candidate in Shine Recruiter, copy the profile link and paste it below. It is saved only if the candidate id matches.");
         const conn = await connectionView(viewer.id);
         if (!conn.connected) throw new ApiError(409, "The XS-Hunt extension is not connected. Open Chrome with the extension, or use manual recovery below.");
         if (conn.naukri !== "signed_in") throw new ApiError(409, `Naukri is not ready (${conn.naukri.replace("_", " ")}). Sign in to Resdex (solve any security check yourself) and try again.`);
@@ -70,6 +71,7 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
         // The recovery runs on this recruiter's own task (the extension only takes commands of its owner), created when there is none.
         const task = (await prisma.sourcingTask.findFirst({ where: { jobId: job.id, organizationId: orgId, createdById: viewer.id, status: "active" }, orderBy: { createdAt: "desc" } })) ?? (await createTask(job, viewer));
         const command = await queueCommand(task.id, "resolve_profile", {
+          source: "naukri",
           jobId: job.id,
           matchId: match.id,
           candidateId: match.candidateId,

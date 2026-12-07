@@ -2,7 +2,7 @@ const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 let pass = 0, fail = 0;
 const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
-const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, "page-adv.html"))); }).listen(4021);
+const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, q.url.startsWith("/typeahead") ? "page-typeahead.html" : q.url.startsWith("/resdex3") ? "page-resdex3.html" : q.url.startsWith("/resdex4") ? "page-resdex4.html" : "page-adv.html"))); }).listen(4021);
 const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NOT (Intern)', minExp: 5, maxExp: 9, locations: ["Bengaluru", "Pune"], allKeywords: ["Java", "Kubernetes"], anyKeywords: ["Kafka", "Spring Boot"], excludeKeywords: ["Intern"], designations: ["Senior Java Developer", "Backend Engineer"], minSalary: null, maxSalary: 40, maxNoticeDays: 30, education: "B.Tech", useBoolean: true };
 (async () => {
   const browser = await chromium.launch();
@@ -49,6 +49,31 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   // ---- form map diagnostic carries labels but never typed values
   const map = await send({ type: "MAP_FORM" });
   ok(map.controls.length > 8 && !JSON.stringify(map).includes("Senior Java Developer"), "form map lists controls without typed values");
+  // ---- the location box is a typeahead: the right suggestion is CLICKED ("Bangalore" -> "Bengaluru, Karnataka", never "Bangalore Rural")
+  await page.goto("http://localhost:4021/typeahead"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repTA = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["Bangalore"] } });
+  const chips = await page.$eval("#chips", (e) => e.textContent);
+  ok(chips === "[Bengaluru, Karnataka]", `typeahead: Bangalore commits "Bengaluru, Karnataka" (${chips})`);
+  const lf = repTA.fields.find((f) => f.key === "location");
+  ok(lf?.status === "filled" && /Bengaluru/.test(lf.detail ?? ""), "location reported as filled with the chosen suggestion", JSON.stringify(lf));
+
+  // ---- the current Resdex form: a single "Enter keywords like skills, designation and company" box and a text switch "Boolean off"
+  await page.goto("http://localhost:4021/resdex3"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repR3 = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: '"Core Java" AND "Spring Boot"', minExp: 2, maxExp: 6, locations: [] } });
+  ok((await page.evaluate(() => window.__on)) === true, "text switch 'Boolean off' turned on");
+  ok((await page.$eval("#kw", (e) => e.value)) === '"Core Java" AND "Spring Boot"', "the Boolean query goes into the keyword box whose placeholder also mentions designation and company", JSON.stringify(repR3.fields));
+  ok((await page.$eval("#emin", (e) => e.value)) === "2" && (await page.$eval("#emax", (e) => e.value)) === "6", "experience still filled");
+  const st = await send({ type: "READ_SEARCH" });
+  const live = await page.evaluate(() => { const l = window.__xsLast; return l ?? null; });
+  void st; void live;
+
+  // ---- the REAL Resdex markup (two Boolean switches; keywords box is input[name=boolKeywords]; Search is #adv-search-btn)
+  await page.goto("http://localhost:4021/resdex4"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repR4 = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: '"Core Java" AND "Spring Boot"', locations: [], useBoolean: true } });
+  ok(await page.$eval("#booleanKeywordsSearch", (e) => e.checked), "the KEYWORD Boolean switch is turned on", JSON.stringify(repR4.fields));
+  ok(!(await page.$eval("#booleanDesignationsSearch", (e) => e.checked)), "the Designation Boolean switch is left alone");
+  ok((await page.$eval('[name="boolKeywords"]', (e) => e.value)) === '"Core Java" AND "Spring Boot"', "query typed into input[name=boolKeywords]");
+
   console.log(`\n${pass} passed, ${fail} failed`);
   await browser.close(); srv.close(); process.exit(fail ? 1 : 0);
 })();

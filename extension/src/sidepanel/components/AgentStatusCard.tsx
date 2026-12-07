@@ -12,6 +12,15 @@ const NAUKRI_TEXT: Record<string, string> = {
   unknown: "Naukri: not checked yet",
 };
 
+const SHINE_TEXT: Record<string, string> = {
+  signed_in: "Shine: signed in",
+  signed_out: "Shine: signed out. Sign in to Shine Recruiter.",
+  captcha: "Shine: asking for a check. Solve it yourself, then resume.",
+  expired: "Shine: session expired. Sign in again.",
+  no_tab: "Shine: no tab open (it opens by itself when needed)",
+  unknown: "Shine: not checked yet",
+};
+
 /** What the extension is doing for XS-Hunt right now. Only facts: the last heartbeat result, the Naukri state it saw, the run it is executing. */
 export default function AgentStatusCard() {
   const status = useStorage<AgentStatus>("local", "agent.status");
@@ -38,6 +47,7 @@ export default function AgentStatusCard() {
       {!connected && status?.error && <p>{status.error}</p>}
       {!connected && status?.lastOkAt && <p>Last contact {Math.round((now - status.lastOkAt) / 1000)}s ago.</p>}
       <p>{NAUKRI_TEXT[status?.naukri ?? "unknown"] ?? NAUKRI_TEXT.unknown}</p>
+      <p>{SHINE_TEXT[status?.shine ?? "unknown"] ?? SHINE_TEXT.unknown}</p>
       <p>{job ? <>Job: <b>{job.title}</b></> : "No job yet. Upload a JD in XS-Hunt and it appears here by itself."}</p>
       <label className="flex items-start gap-1.5">
         <input type="checkbox" className="mt-0.5" checked={settings.autoSend} onChange={(e) => setSettings({ autoSend: e.target.checked })} />

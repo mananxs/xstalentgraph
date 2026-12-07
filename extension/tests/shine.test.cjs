@@ -1,0 +1,64 @@
+// Shine page agent against fixtures that mirror Shine's real markup. Run: NODE_PATH=$(npm root -g) node tests/shine.test.cjs
+const { chromium } = require("playwright");
+const http = require("http"), fs = require("fs"), path = require("path");
+let pass = 0, fail = 0;
+const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
+const srv = http.createServer((q, r) => {
+  const f = q.url.startsWith("/login") ? "page-shine-login.html" : q.url.startsWith("/recruiter/search") ? "page-shine-results.html" : "page-shine-form.html";
+  r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, f)));
+}).listen(4033);
+const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minExp: 3, maxExp: 7, locations: ["Bengaluru"], allKeywords: ["Snowflake"], anyKeywords: ["Python", "Kafka"], excludeKeywords: ["Intern"], designations: ["Data Engineer"], maxSalary: 14, maxNoticeDays: 30, useBoolean: true };
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  await page.addInitScript(() => {
+    window.__listeners = []; window.__sent = [];
+    window.chrome = { runtime: { lastError: null, sendMessage(m, cb) { window.__sent.push(m); setTimeout(() => cb && cb({ ok: true }), 1); }, onMessage: { addListener(fn) { window.__listeners.push(fn); } } }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } } };
+  });
+  const load = async (p) => { await page.goto("http://localhost:4033" + p); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/shine.js") }); };
+  const send = (msg) => page.evaluate((m) => new Promise((res) => { let done = false; window.__listeners.forEach((fn) => { const r = fn(m, {}, (x) => { done = true; res(x); }); }); setTimeout(() => !done && res("no-response"), 8000); }), msg);
+
+  await load("/form");
+  ok((await send({ type: "AGENT_SESSION" })).session === "signed_in", "form page = signed in");
+  const rep = await send({ type: "FILL_RESDEX_SEARCH", fields: PLAN });
+  console.log(rep.fields?.map((f) => `${f.status}:${f.key}`).join(" "));
+  const chips = (sel) => page.$$eval(sel + " .cls_tag", (els) => els.map((e) => e.dataset.tagValue));
+  const wrapOf = (id) => `#${id} >> xpath=ancestor::div[contains(@class,'cls_tagger_parent')]`;
+  const anyVal = await page.$eval("#id_any_keyword ~ input[type=hidden]", (e) => e.value);
+  ok(anyVal === "python,kafka", "any-keywords became chips (python, kafka)", anyVal);
+  ok((await page.$eval("#id_all_keyword ~ input[type=hidden]", (e) => e.value)) === "snowflake", "all-keywords chip");
+  ok((await page.$eval("#id_exclude_keyword ~ input[type=hidden]", (e) => e.value)) === "intern", "exclude box revealed and filled");
+  ok((await page.$eval("#id_designation ~ input[type=hidden]", (e) => e.value)) === "data engineer", "designation chip");
+  const sel = await page.$eval("#id_Loc_DropDownList", (s) => [...s.selectedOptions].map((o) => o.textContent));
+  ok(sel.length === 1 && sel[0] === "Bangalore", "Bengaluru = Bangalore ticked, never Bangalore Rural", JSON.stringify(sel));
+  ok((await page.$eval("#id_min_experience", (s) => s.selectedOptions[0].textContent)) === "3 Yrs" && (await page.$eval("#id_max_experience", (s) => s.selectedOptions[0].textContent)) === "7 Yrs", "experience min/max");
+  ok((await page.$eval("#id_max_salary", (s) => s.selectedOptions[0].textContent)) === "Rs 15 Lakh / Yr", "max salary rounds UP to the next option (never excludes a fit)");
+  ok((await page.$eval("#id_notice_period", (s) => s.selectedOptions[0].textContent)) === "upto 1 Month", "notice period");
+  ok(!(await page.$eval("#toggleSearchType", (e) => e.checked)), "Boolean switch left off (any / all / exclude boxes are used)");
+  const ver = await send({ type: "AGENT_VERIFY_FILTERS", fill: PLAN, filled: Object.fromEntries(rep.fields.map((f) => [f.key, f.status])) });
+  const v = ver.fields;
+  console.log(Object.entries(v).map(([k, x]) => `${x.status}:${k}`).join(" "));
+  ok(["anyKeywords", "keywords", "excludeKeywords", "designation", "location", "minExp", "maxExp", "maxSalary", "notice", "boolean"].every((k) => v[k]?.status === "applied"), "every filter is read back from Shine's form as applied", JSON.stringify(v));
+  const sub = await send({ type: "AGENT_SUBMIT_SEARCH" });
+  await page.waitForTimeout(300);
+  ok(sub.ok && (await page.evaluate(() => window.__clicked)) === 1, "Search Candidates pressed exactly once");
+
+  // an unfilled form: verification must NOT claim anything
+  await load("/form");
+  const empty = await send({ type: "AGENT_VERIFY_FILTERS", fill: PLAN, filled: {} });
+  ok(empty.fields.anyKeywords.status === "failed" && empty.fields.location.status === "failed", "nothing typed = failed, never 'applied'");
+
+  await load("/recruiter/search/advanced/?suid=abc&page=3");
+  const rc = await send({ type: "AGENT_READ_CARDS" });
+  ok(rc.cards.length === 2 && rc.page === 3 && rc.hasNext === true, "results: 2 cards read from page data, page 3, has next", JSON.stringify({ n: rc.cards?.length, p: rc.page }));
+  ok(rc.cards[0].externalId === "687b90d3418542effba680ed" && /candidate_id=687b90d3418542effba680ed/.test(rc.cards[0].profileUrl), "Shine id + the profile link of this search");
+  ok(!/99999|9999900000|SECRET|csrf/i.test(JSON.stringify(rc)), "no phone number or page token ever leaves the page");
+  ok((await send({ type: "AGENT_SESSION" })).session === "signed_in", "results page = signed in");
+
+  await load("/login");
+  ok((await send({ type: "AGENT_SESSION" })).session === "signed_out", "login page = signed out");
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  await browser.close(); srv.close(); process.exit(fail ? 1 : 0);
+})();

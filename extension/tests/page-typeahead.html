@@ -1,0 +1,15 @@
+<!doctype html><html><body>
+<h1>Search candidates</h1>
+<label>Current location of candidate<br><input id="loc" placeholder="Add location" autocomplete="off"></label>
+<div id="chips"></div>
+<ul id="sug" style="list-style:none;padding:0;margin:0;border:1px solid #ccc;width:300px;display:none"></ul>
+<script>
+const data = ["Bengaluru, Karnataka", "Bangalore Rural, Karnataka", "Pune, Maharashtra"];
+const loc = document.getElementById("loc"), sug = document.getElementById("sug");
+loc.addEventListener("input", () => {
+  const q = loc.value.toLowerCase();
+  const m = /^(bang|beng)/.test(q) ? data.slice(0, 2) : data.filter((d) => d.toLowerCase().startsWith(q));
+  sug.innerHTML = ""; sug.style.display = m.length ? "block" : "none";
+  m.forEach((d) => { const li = document.createElement("li"); li.setAttribute("role", "option"); li.style.padding = "6px"; li.textContent = d; li.addEventListener("click", () => { document.getElementById("chips").textContent += "[" + d + "]"; loc.value = ""; sug.style.display = "none"; }); sug.appendChild(li); });
+});
+</script></body></html>

@@ -7,7 +7,7 @@ import { Bookmark, BookmarkCheck, Briefcase, ChevronDown, Clock, ExternalLink, F
 import { useState } from "react";
 import { SOURCE_LABEL, STAGES, STAGE_LABEL, type CandidateRow } from "@/lib/hunt";
 
-const LINK_ORDER = ["linkedin", "naukri", "github", "cutshort"];
+const LINK_ORDER = ["linkedin", "naukri", "shine", "github", "cutshort"];
 import { WhyMatches } from "./WhyMatches";
 import { Avatar, Badge, Button, SourceBadge, TierBadge } from "./ui";
 

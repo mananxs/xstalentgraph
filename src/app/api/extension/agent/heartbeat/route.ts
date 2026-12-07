@@ -13,6 +13,7 @@ const body = z.object({
   /** The `at` of the active job this extension already adopted (so the platform only resends it when it changed). */
   activeJobAt: z.string().max(40).optional(),
   naukri: z.object({ state: z.enum(["unknown", "signed_in", "signed_out", "captcha", "expired", "no_tab"]), tabOpen: z.boolean().optional() }).default({ state: "unknown" }),
+  shine: z.object({ state: z.enum(["unknown", "signed_in", "signed_out", "captcha", "expired", "no_tab"]), tabOpen: z.boolean().optional() }).default({ state: "unknown" }),
 });
 
 /**
@@ -26,8 +27,8 @@ export async function POST(request: Request): Promise<Response> {
     const now = new Date();
     const connection = await prisma.extensionConnection.upsert({
       where: { recruiterId_deviceId: { recruiterId: recruiter.id, deviceId: input.deviceId } },
-      create: { organizationId: recruiter.organizationId, recruiterId: recruiter.id, deviceId: input.deviceId, version: input.version ?? null, naukriState: input.naukri.state, naukriCheckedAt: now },
-      update: { lastSeenAt: now, version: input.version ?? undefined, naukriState: input.naukri.state, naukriCheckedAt: now },
+      create: { organizationId: recruiter.organizationId, recruiterId: recruiter.id, deviceId: input.deviceId, version: input.version ?? null, naukriState: input.naukri.state, naukriCheckedAt: now, shineState: input.shine.state, shineCheckedAt: now },
+      update: { lastSeenAt: now, version: input.version ?? undefined, naukriState: input.naukri.state, naukriCheckedAt: now, shineState: input.shine.state, shineCheckedAt: now },
     });
 
     const tasks = await prisma.sourcingTask.findMany({ where: { organizationId: recruiter.organizationId, createdById: recruiter.id, status: "active" }, select: { id: true, jobId: true, sourcingState: true, aiState: true, limits: true, pagesDone: true, capturedCount: true } });

@@ -17,6 +17,15 @@ const NAUKRI_TEXT: Record<string, { tone: "green" | "amber" | "red" | "neutral";
   unknown: { tone: "neutral", text: "Naukri session not checked yet." },
 };
 
+const SHINE_TEXT: Record<string, { tone: "green" | "amber" | "red" | "neutral"; text: string }> = {
+  signed_in: { tone: "green", text: "Signed in to Shine Recruiter" },
+  signed_out: { tone: "red", text: "Signed out of Shine. Open Shine Recruiter in the extension's browser and sign in." },
+  captcha: { tone: "amber", text: "Shine is showing a check. Solve it yourself in that tab, then check again." },
+  expired: { tone: "red", text: "Your Shine session expired. Sign in again in that browser." },
+  no_tab: { tone: "amber", text: "No Shine tab is open in the extension's browser." },
+  unknown: { tone: "neutral", text: "Shine session not checked yet." },
+};
+
 const FIELD_STATUS: Record<FieldStatus, { tone: "green" | "amber" | "red" | "neutral"; text: string }> = {
   applied: { tone: "green", text: "Applied" },
   unsupported: { tone: "neutral", text: "Unsupported" },
@@ -31,6 +40,7 @@ const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now()
 /** Find Candidates on Naukri: connection, filters (apply + verify), independent Sourcing and AI controls, live progress. */
 export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChanged }: { jobId: string; canEdit: boolean; onClose: () => void; onCandidatesChanged: () => void }) {
   const [task, setTask] = useState<TaskView | null | undefined>(undefined);
+  const [site, setSite] = useState<"naukri" | "shine">("naukri");
   const [conn, setConn] = useState<ConnectionView | null>(null);
   const [filters, setFilters] = useState<SearchFilters | null>(null);
   const [limits, setLimits] = useState<TaskView["limits"] | null>(null);
@@ -133,9 +143,13 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
   });
   const checkSession = () => run("check", async () => { if (task) { await hunt.command(task.id, "check_session"); setWaiting("check_session"); } });
 
+  useEffect(() => { if (task?.limits.source) setSite(task.limits.source); }, [task?.limits.source]);
   const connected = conn?.connected === true;
-  const naukri = NAUKRI_TEXT[conn?.naukri ?? "unknown"] ?? NAUKRI_TEXT.unknown!;
-  const ready = connected && conn?.naukri === "signed_in";
+  // The site this run reads. A task keeps the site it was started for; before that the recruiter picks it.
+  const siteState = site === "shine" ? conn?.shine ?? "unknown" : conn?.naukri ?? "unknown";
+  const siteName = site === "shine" ? "Shine" : "Naukri";
+  const naukri = (site === "shine" ? SHINE_TEXT : NAUKRI_TEXT)[siteState] ?? NAUKRI_TEXT.unknown!;
+  const ready = connected && siteState === "signed_in";
   const num = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
   const statusOf = (key: string) => task?.filterReport?.[key];
   const configured = new Set(task?.configured ?? []);
@@ -189,18 +203,23 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-zinc-950">Automatic sourcing</h3>
-                <p className="text-xs text-zinc-600">Builds the Boolean search from this job&apos;s description, fills and runs it in your open Resdex tab, reads the candidate cards, scores them and ranks them here. Keep Resdex open and signed in; it pauses by itself if Naukri asks you to sign in or verify.</p>
+                <p className="text-xs text-zinc-600">Builds the search from this job&apos;s description, fills and runs it in your signed-in {site === "shine" ? "Shine Recruiter" : "Resdex"} session (it opens the site itself when no tab is open), reads the candidate cards, scores them and ranks them here. It pauses by itself if {siteName} asks you to sign in{site === "shine" ? "" : " or verify"}.</p>
+                <div className="mt-2 inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-xs" role="radiogroup" aria-label="Site to source from">
+                  {(["naukri", "shine"] as const).map((s) => (
+                    <button key={s} type="button" role="radio" aria-checked={site === s} disabled={task?.sourcingState === "running"} onClick={() => setSite(s)} className={`rounded-md px-3 py-1 font-medium ${site === s ? "bg-accent text-white" : "text-zinc-700 hover:bg-zinc-50"}`}>{s === "shine" ? "Shine" : "Naukri Resdex"}</button>
+                  ))}
+                </div>
               </div>
-              <Button variant="primary" disabled={!canEdit || !ready || task?.sourcingState === "running"} loading={busy === "auto"} onClick={() => void run("auto", async () => {
+              <Button variant="primary" disabled={!canEdit || !connected || ["signed_out", "captcha", "expired"].includes(siteState) || task?.sourcingState === "running"} loading={busy === "auto"} onClick={() => void run("auto", async () => {
                 let t = task ?? null;
                 if (!t) { const r = await hunt.newTask(jobId); t = r.task; setTask(t); setFilters(t.filters); setLimits(t.limits); }
-                await hunt.auto(t.id);
+                await hunt.auto(t.id, site);
                 setWaiting("apply_filters");
               })}>
                 <Play className="size-3.5" aria-hidden="true" /> {task?.sourcingState === "running" && task.limits.auto ? "Running automatically" : "Start automatic sourcing"}
               </Button>
             </div>
-            {!ready && <p className="text-xs text-amber-700">{connected ? `Naukri is not ready: ${naukri.text}` : "The extension is not connected."}</p>}
+            {!connected ? <p className="text-xs text-amber-700">The extension is not connected.</p> : ["signed_out", "captcha", "expired"].includes(siteState) ? <p className="text-xs text-amber-700">{siteName} is not ready: {naukri.text}</p> : siteState !== "signed_in" ? <p className="text-xs text-zinc-500">No {siteName} tab is open: the extension will open one itself and use your signed-in {siteName} session.</p> : null}
             {task?.limits.auto && task.lastError && <Notice tone="amber">{task.lastError}</Notice>}
           </Card>
 

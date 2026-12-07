@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 const path = require("path"), http = require("http"), fs = require("fs");
 let pass = 0, fail = 0;
 const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
-const pages = { "/": "page-paged.html", "/login": "page-login.html", "/captcha": "page-captcha.html", "/search": "page-search.html", "/nosearch": "page-login.html" };
+const pages = { "/": "page-paged.html", "/login": "page-login.html", "/captcha": "page-captcha.html", "/search": "page-search.html", "/nosearch": "page-login.html", "/badge": "page-badge.html" };
 const srv = http.createServer((q, r) => { const f = pages[q.url.split("?")[0]] ?? "page-paged.html"; r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, f))); }).listen(4031);
 
 async function open(url, runInit) {
@@ -50,6 +50,15 @@ const RUN = (over = {}) => ({ taskId: "t1", state: "running", limits: { maxPages
     const r = await t.send({ type: "AGENT_SESSION" });
     ok(r.session === expected, `session detected on ${u.split("4031")[1] || "/"}: ${r.session}`, JSON.stringify(r));
     await t.browser.close();
+  }
+
+  // ---- the invisible reCAPTCHA badge and its "protected by reCAPTCHA" line on a normal search page are NOT a security check (the reported false alarm)
+  {
+    const tb = await open("http://localhost:4031/badge");
+    await tb.page.waitForTimeout(400);
+    const rb = await tb.send({ type: "AGENT_SESSION" });
+    ok(rb.session === "signed_in", `a normal search page with an invisible reCAPTCHA badge is signed_in (${rb.session})`, JSON.stringify(rb));
+    await tb.browser.close();
   }
 
   // ---- reading one page of cards + pager

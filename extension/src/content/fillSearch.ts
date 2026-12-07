@@ -7,6 +7,7 @@
  * presses Enter, never clicks Search/Apply and never submits — the recruiter reviews and searches.
  * Every field reports filled / manual / missing, so a layout difference is visible instead of silently ignored.
  */
+import { placeNames } from "../shared/locations";
 import type { FillField, FillKey, FillReport, SearchFill } from "../shared/types";
 import { describe, formFields, PILL_HOST_ATTR, setValue, type Field } from "./formFields";
 
@@ -50,6 +51,16 @@ function controlOf(el: HTMLElement): HTMLElement {
   return el;
 }
 
+/** The real Resdex keyword switch: input#booleanKeywordsSearch (role=switch) inside label.ts-switch. Never the Designation one. */
+function findKeywordBooleanSwitch(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('input[name="booleanKeywordsSearch"], #booleanKeywordsSearch');
+}
+function switchIsOn(el: HTMLElement): boolean {
+  const lab = el.closest("label.ts-switch");
+  if (lab) return lab.getAttribute("data-checked") === "true" || /\bon\b/.test(lab.className) || (el as HTMLInputElement).checked === true;
+  return isOn(el);
+}
+
 function findToggle(re: RegExp, maxLen = 60): HTMLElement | null {
   for (const el of document.querySelectorAll<HTMLElement>(TOGGLE_SEL)) {
     if (el.closest(`[${PILL_HOST_ATTR}]`)) continue;
@@ -70,6 +81,36 @@ async function ensureOn(el: HTMLElement): Promise<boolean> {
     await sleep(250); // the form may re-render (e.g. a Boolean box replaces the keyword chips)
   }
   return isOn(el) || el.getAttribute("role") === "tab";
+}
+
+/**
+ * The Boolean switch of the current Resdex page is plain text ("Boolean off" / "Boolean on") next to a switch, not a labelled input. It is found by that text and
+ * clicked (the text itself, then the control beside it) until the text says "on".
+ */
+function findTextToggle(): HTMLElement | null {
+  const hits = [...document.querySelectorAll<HTMLElement>("span,div,p,label,a,button")].filter((el) => !el.closest(`[${PILL_HOST_ATTR}]`) && el.children.length <= 2 && /^boolean\s*(on|off)$/i.test(txt(el.textContent)) && el.getBoundingClientRect().width > 0);
+  return hits.sort((a, b) => txt(a.textContent).length - txt(b.textContent).length || a.querySelectorAll("*").length - b.querySelectorAll("*").length)[0] ?? null;
+}
+async function ensureTextToggleOn(): Promise<boolean> {
+  const on = () => /\bon$/i.test(txt(findTextToggle()?.textContent));
+  if (on()) return true;
+  const first = findTextToggle();
+  if (!first) return false;
+  const SW = 'input[type=checkbox],[role=switch],[class*="switch" i],[class*="toggle" i],[class*="slider" i],[class*="knob" i]';
+  const targets = (): HTMLElement[] => {
+    const l = findTextToggle();
+    if (!l) return [];
+    const p = l.parentElement;
+    return [l, ...(p ? [...p.querySelectorAll<HTMLElement>(SW)] : []), ...([l.previousElementSibling, l.nextElementSibling] as Array<HTMLElement | null>).filter((x): x is HTMLElement => !!x), ...(p ? [p] : [])];
+  };
+  for (let i = 0; i < 6; i++) {
+    const t = targets()[i];
+    if (!t) break;
+    t.click();
+    await sleep(300);
+    if (on()) return true;
+  }
+  return on();
 }
 
 /* ───────── notice period ───────── */
@@ -112,6 +153,34 @@ async function fillNotice(maxDays: number): Promise<{ status: FillField["status"
   return { status: "filled", detail: chosen.map((c) => labelOf(c.el)).join(", ") };
 }
 
+/**
+ * Resdex's location box is a typeahead: the typed text is only a query until a suggestion is CLICKED. This picks the first suggestion (below the box) that
+ * is the same place as what was typed (Bangalore = Bengaluru), never "Bangalore Rural" for "Bangalore", and does nothing when no list shows up.
+ */
+export async function commitSuggestion(input: Field, typed: string): Promise<string | null> {
+  const names = placeNames(typed);
+  if (!names.length) return null;
+  const box = input.getBoundingClientRect();
+  const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await sleep(250);
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"],li,[class*="suggest" i] div,[class*="option" i]')].filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 20 && r.height > 8 && r.top >= box.bottom - 6 && r.top <= box.bottom + 420 && r.left < box.right && r.right > box.left && !el.closest(`[${PILL_HOST_ATTR}]`) && txt(el.textContent).length < 90 && el.children.length < 4;
+    });
+    // the city part before the first comma must BE the place (exact), so "Bangalore Rural" never stands in for "Bangalore"
+    const hit = options.find((el) => names.includes(fold(txt(el.textContent).split(",")[0] ?? "")));
+    if (hit) {
+      const label = txt(hit.textContent);
+      hit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      hit.click();
+      await sleep(150);
+      return label;
+    }
+  }
+  return null;
+}
+
 /* ───────── main ───────── */
 
 export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
@@ -139,9 +208,23 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
   /* 1. Boolean mode */
   let booleanOn = false;
   if (f.booleanQuery.trim() && f.useBoolean) {
-    const sw = findToggle(/boolean/i);
-    if (sw) {
+    const kwSw = findKeywordBooleanSwitch();
+    if (kwSw) {
+      if (!switchIsOn(kwSw)) {
+        (kwSw.closest("label.ts-switch") as HTMLElement | null ?? kwSw).click();
+        await sleep(300);
+      }
+      booleanOn = switchIsOn(kwSw);
+      done("boolean", "Boolean mode", booleanOn ? "filled" : "manual", booleanOn ? "switched on" : "couldn't confirm the switch is on");
+    }
+    const sw = kwSw ? null : findToggle(/boolean/i);
+    if (kwSw) {
+      /* handled above */
+    } else if (sw) {
       booleanOn = await ensureOn(sw);
+      done("boolean", "Boolean mode", booleanOn ? "filled" : "manual", booleanOn ? "switched on" : "couldn't confirm the switch is on");
+    } else if (findTextToggle()) {
+      booleanOn = await ensureTextToggleOn();
       done("boolean", "Boolean mode", booleanOn ? "filled" : "manual", booleanOn ? "switched on" : "couldn't confirm the switch is on");
     } else done("boolean", "Boolean mode", "missing", "no Boolean switch on this page — the query still goes in the keyword box");
   }
@@ -204,7 +287,8 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
   if (f.locations.length) {
     const locEl = pick((d, el) => /current\s*location|location|city|cities/.test(d) && !(el instanceof HTMLSelectElement && el.options.length > 60), /keyword|skill|designation|preferred|relocat/) ?? pick((d) => /preferred\s*location|location|city/.test(d), /keyword|skill|designation/);
     if (locEl && setValue(locEl, f.locations[0])) {
-      done("location", "Location", f.locations.length > 1 ? "manual" : "filled", `typed "${f.locations[0]}"`);
+      const picked = await commitSuggestion(locEl, f.locations[0]);
+      done("location", "Location", f.locations.length > 1 || !picked ? "manual" : "filled", picked ? `chose "${picked}"` : `typed "${f.locations[0]}", pick it from the Resdex suggestions`);
       rep.filled.location = true;
       if (f.locations.length > 1) rep.notes.push(`Location: typed "${f.locations[0]}" — add ${f.locations.slice(1).join(", ")} from the Resdex suggestions.`);
     } else done("location", "Location", "missing", f.locations.join(", "));
@@ -225,6 +309,9 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
   const kwAny = pick((d, el) => text(el) && /(any|optional|at least)\b[^a-z]*(of )?(these )?keyword|any keywords|good to have/.test(d), NOT_KW);
   const kwExc = pick((d, el) => text(el) && /exclude|not these|without/.test(d), /location|city|company|employer/);
   const kwGeneric = () =>
+    // The main box's own placeholder ("Enter keywords like skills, designation and company") names other fields, so it is recognised by that wording first.
+    pick((_d, el) => el.getAttribute("name") === "boolKeywords") ??
+    pick((d, el) => text(el) && /enter keywords|keywords like/.test(d)) ??
     pick((d, el) => text(el) && /keyword|boolean|skill|search/.test(d), NOT_KW) ??
     pick((d, el) => el instanceof HTMLInputElement && el.type === "search", /location|city/);
 

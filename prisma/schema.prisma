@@ -619,6 +619,9 @@ model ExtensionConnection {
   /// unknown | signed_in | signed_out | captcha | expired | no_tab  (what the extension saw in the Resdex tab, never a cookie)
   naukriState     String    @default("unknown")
   naukriCheckedAt DateTime? @db.Timestamptz(3)
+  /// The same for the Shine Recruiter tab.
+  shineState      String    @default("unknown")
+  shineCheckedAt  DateTime? @db.Timestamptz(3)
   lastSeenAt      DateTime  @default(now()) @db.Timestamptz(3)
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
 

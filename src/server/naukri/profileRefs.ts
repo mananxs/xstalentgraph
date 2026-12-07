@@ -49,6 +49,7 @@ export function isTemporaryLink(url: string | null | undefined): boolean {
 }
 
 export const isNaukriUrl = (url: string | null | undefined): boolean => /^https?:\/\/([\w-]+\.)*naukri\.com\//i.test(url ?? "");
+export const isShineUrl = (url: string | null | undefined): boolean => /^https?:\/\/([\w-]+\.)*shine\.com\//i.test(url ?? "");
 /** The Resdex error page a dead link ends on. */
 export const isErrorPageUrl = (url: string | null | undefined): boolean => /\/error\?errcode=/i.test(url ?? "") || /errcode=linkUnavailable/i.test(url ?? "");
 
@@ -66,7 +67,7 @@ export type LinkState = "ok" | "stale" | "expired";
 export function linkState(p: { url: string | null | undefined; urlStatus?: string | null; urlCheckedAt?: Date | string | null }, now: number = Date.now()): LinkState {
   if (!p.url) return "expired";
   if (isErrorPageUrl(p.url) || p.urlStatus === "expired") return "expired";
-  if (!isNaukriUrl(p.url)) return "ok";
+  if (!isNaukriUrl(p.url) && !isShineUrl(p.url)) return "ok";
   if (!isTemporaryLink(p.url)) return "ok";
   const seen = p.urlCheckedAt ? new Date(p.urlCheckedAt).getTime() : 0;
   return seen && now - seen <= FRESH_MS ? "ok" : "stale";

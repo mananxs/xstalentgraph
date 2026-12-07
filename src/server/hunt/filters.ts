@@ -47,6 +47,8 @@ export const limitsSchema = z.object({
   delaySeconds: z.number().int().min(3).max(60).default(6),
   /** Automatic sourcing: once the extension has filled AND submitted the search, sourcing starts by itself (no manual Boolean entry, no Search click). */
   auto: z.boolean().default(false),
+  /** Which site this run reads: the recruiter's signed-in Resdex (Naukri) or Shine Recruiter session. */
+  source: z.enum(["naukri", "shine"]).default("naukri"),
 });
 export type TaskLimits = z.infer<typeof limitsSchema>;
 

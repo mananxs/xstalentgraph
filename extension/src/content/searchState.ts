@@ -187,7 +187,8 @@ export function readSearchState(): SearchState {
   const loc = [...new Set(locF.flatMap(({ el }) => [...valueOf(el).split(/[,;]/), ...chipsNear(el)]).map(clean).filter(Boolean))];
 
   // keyword boxes: any / exclude / main
-  const kwF = fields.filter(({ el, d }) => !used.has(el) && !(el instanceof HTMLSelectElement) && KW.test(d) && !NOT_KW.test(d));
+  // The main box of the current Resdex page says "Enter keywords like skills, designation and company": its own placeholder names fields that are NOT it, so it is recognised by that wording first.
+  const kwF = fields.filter(({ el, d }) => !used.has(el) && !(el instanceof HTMLSelectElement) && ((KW.test(d) && !NOT_KW.test(d)) || /enter keywords|keywords like/.test(d)));
   use(kwF);
   const main: string[] = [];
   const any: string[] = [];

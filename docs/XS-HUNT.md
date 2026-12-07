@@ -217,3 +217,21 @@ for a Naukri candidate opens the link directly only while it was seen within 2 h
 (1) the extension searches Resdex by name (no view credit) and takes the card only when exactly one card matches name, company, experience and Naukri id;
 (2) paste a new link: refused when its id differs from the saved one; (3) search Resdex yourself. Old candidates keep working: their saved links are read for
 the ids, and with none saved they get the manual routes. A link is never pointed at a different person, and an expired link is never opened silently.
+
+## Shine Recruiter sourcing (extension 2.8.0)
+
+Shine works like Naukri: **the HR keeps being signed in to Shine Recruiter in the extension's browser**, picks **Shine** next to *Start automatic sourcing* on a job, and the extension does the rest.
+
+1. The platform builds the search from the saved JD and queues `apply_filters` with `source: "shine"` and `submit: true`.
+2. The extension takes its Shine tab (it opens one in its own window if none exists) to Shine's fresh *Find Candidates* form (`recruiter.shine.com/advancedsearch/`), fills it, **reads it back** (a filter is "applied" only when Shine's form shows it), and presses *Search Candidates*.
+3. Cards are read from the results page's own data (`#srp-context`, 40 per page). Only career facts are used. Shine's page data also contains phone numbers and a CSRF token: they are **dropped in the page script** and never reach the extension's messages or the platform.
+4. Paging uses the address Shine's own pager uses (`?suid=…&page=N`). Pause / Resume / Stop, limits (pages, candidates, delay) and de-duplication behave as for Naukri; a person already captured from Naukri, LinkedIn etc. becomes one candidate with two sources.
+5. Scoring, ranking, Profile Match and Resume Match are the same engine. Shine's stable candidate id is kept as a permanent reference (`candidate_sources.refs.candidateId`), and the original link is never overwritten.
+
+**Credits.** Searching and reading cards uses *searches* on the plan (Shine's Limits page). Opening a profile uses a *profile view* and downloading a resume uses one too, so automatic sourcing never does either. Resumes are attached by drag-and-drop in XS-Hunt, as for Naukri.
+
+**Profile links.** A Shine profile link carries a search session and goes stale like a Resdex link: it is opened directly only while fresh; otherwise the recovery dialog offers a manual path (paste the candidate's link; it is saved only when the Shine candidate id matches). Automatic re-finding is not available for Shine yet.
+
+**Not mapped yet** (reported as *Unsupported*, never as applied): education / degree, minimum salary, current company, industry. Shine's own Boolean switch is left off; the JD's terms are entered into Shine's *any / all / exclude* keyword boxes, which are what the search really uses.
+
+Database: migration `20261208000000_shine_source` adds `extension_connections.shineState / shineCheckedAt` (idempotent). No other table changed: the Shine source is a value in the existing `source` columns.

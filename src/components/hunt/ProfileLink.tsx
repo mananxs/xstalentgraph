@@ -21,16 +21,16 @@ export function ProfileLink({ link, matchId, label, primary, canEdit, onChanged 
   const [state, setState] = useState(link.state ?? "ok");
   useEffect(() => { setHref(link.url); setState(link.state ?? "ok"); }, [link.url, link.state]);
 
-  if (link.source !== "naukri" || state === "ok") {
+  if ((link.source !== "naukri" && link.source !== "shine") || state === "ok") {
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" title={href} className={cls(primary)} onClick={link.source === "naukri" ? () => undefined : undefined}>
+      <a href={href} target="_blank" rel="noopener noreferrer" title={href} className={cls(primary)} >
         <ExternalLink className="size-3.5" aria-hidden="true" /> {label}
       </a>
     );
   }
   return (
     <>
-      <button type="button" className={cls(primary)} onClick={() => setOpen(true)} title="This Naukri link was only valid for the search that found the candidate. Click to refresh it.">
+      <button type="button" className={cls(primary)} onClick={() => setOpen(true)} title={`This ${link.source === "shine" ? "Shine" : "Naukri"} link was only valid for the search that found the candidate. Click to refresh it.`}>
         <RefreshCw className="size-3.5" aria-hidden="true" /> {label}
       </button>
       {open && <RecoveryDialog matchId={matchId} link={{ ...link, url: href }} canEdit={canEdit} onClose={() => setOpen(false)} onRecovered={(url) => { setHref(url); setState("ok"); setOpen(false); window.open(url, "_blank", "noopener,noreferrer"); onChanged?.(); }} />}
@@ -94,38 +94,40 @@ function RecoveryDialog({ matchId, link, canEdit, onClose, onRecovered }: { matc
     }
   }
   const name = info?.name ?? "this candidate";
-  const connected = info?.extension?.connected && info.extension.naukri === "signed_in";
+  const shine = link.source === "shine";
+  const site = shine ? "Shine" : "Naukri";
+  const connected = !shine && info?.extension?.connected && info.extension.naukri === "signed_in";
 
   return (
-    <Modal open onClose={onClose} title="Refresh the Naukri profile link" description={`The saved Resdex link for ${name} was only valid for the search that found them, so it has most likely expired.`} widthClass="max-w-lg">
+    <Modal open onClose={onClose} title={`Refresh the ${site} profile link`} description={`The saved ${shine ? "Shine" : "Resdex"} link for ${name} was only valid for the search that found them, so it has most likely expired.`} widthClass="max-w-lg">
       <div className="space-y-4 text-sm">
         <p className="text-zinc-700">Nothing is lost: the original link, the candidate and the job stay saved. A new link is saved only after it is checked to be the same person.</p>
 
-        <section className="space-y-2 rounded-lg border border-zinc-200 p-3">
+        {!shine && <section className="space-y-2 rounded-lg border border-zinc-200 p-3">
           <h3 className="font-medium text-zinc-950">1. Find them again automatically</h3>
           <p className="text-xs text-zinc-600">Your XS-Hunt extension looks the candidate up in Resdex (a search, which normally does not use a view credit) and saves the fresh link after matching name, company and experience.</p>
           {info && !connected && <Notice tone="amber">{info.extension?.connected ? `Naukri is not ready (${(info.extension.naukri ?? "").replace("_", " ")}). Sign in to Resdex first.` : "The extension is not connected. Open Chrome with the extension, or use the manual options."}</Notice>}
           <Button variant="primary" size="sm" disabled={!canEdit || !connected || waiting} loading={busy || waiting} onClick={() => void recover()}>{waiting ? "Looking in Resdex…" : "Find them in Resdex"}</Button>
-        </section>
+        </section>}
 
         <section className="space-y-2 rounded-lg border border-zinc-200 p-3">
-          <h3 className="font-medium text-zinc-950">2. Paste a new Resdex link</h3>
-          <p className="text-xs text-zinc-600">Open the candidate in Resdex yourself and paste the address here. A link with a different Naukri id is refused.</p>
+          <h3 className="font-medium text-zinc-950">{shine ? "1" : "2"}. Paste a new {shine ? "Shine" : "Resdex"} link</h3>
+          <p className="text-xs text-zinc-600">Open the candidate in {shine ? "Shine Recruiter" : "Resdex"} yourself and paste the address here. A link with a different candidate id is refused.</p>
           <div className="flex gap-2">
-            <input className={inputClass} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder="https://resdex.naukri.com/…" aria-label="New Resdex link" />
+            <input className={inputClass} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={shine ? "https://recruiter.shine.com/…" : "https://resdex.naukri.com/…"} aria-label={`New ${site} link`} />
             <Button size="sm" disabled={!canEdit || !/^https?:/.test(pasted.trim())} loading={busy} onClick={() => void save()}>Save</Button>
           </div>
         </section>
 
         <section className="space-y-2 rounded-lg border border-zinc-200 p-3">
-          <h3 className="font-medium text-zinc-950">3. Search for them yourself</h3>
-          <p className="text-xs text-zinc-600">Open Resdex and search for <b>{info?.name ?? "the candidate"}</b>. Their saved Naukri id{info?.refs?.resId ? <> is <code className="rounded bg-zinc-100 px-1">{info.refs.resId}</code></> : " was not captured"}.</p>
-          <a className={cls(false)} href="https://resdex.naukri.com/" target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" aria-hidden="true" /> Open Resdex</a>
+          <h3 className="font-medium text-zinc-950">{shine ? "2" : "3"}. Search for them yourself</h3>
+          <p className="text-xs text-zinc-600">Open {shine ? "Shine Recruiter" : "Resdex"} and search for <b>{info?.name ?? "the candidate"}</b>. Their saved {site} id{(shine ? info?.refs?.candidateId : info?.refs?.resId) ? <> is <code className="rounded bg-zinc-100 px-1">{shine ? info?.refs?.candidateId : info?.refs?.resId}</code></> : " was not captured"}.</p>
+          <a className={cls(false)} href={shine ? "https://recruiter.shine.com/" : "https://resdex.naukri.com/"} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" aria-hidden="true" /> Open {shine ? "Shine Recruiter" : "Resdex"}</a>
         </section>
 
         {error && <Notice>{error}</Notice>}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-          <span>Want to try the saved link anyway? <a className="font-medium text-accent hover:underline" href={link.url} target="_blank" rel="noopener noreferrer" onClick={() => { void hunt.profileLink(matchId, { action: "check" }).catch(() => null); }}>Open it</a>. If Resdex shows &ldquo;link no longer valid&rdquo; come back here.</span>
+          <span>Want to try the saved link anyway? <a className="font-medium text-accent hover:underline" href={link.url} target="_blank" rel="noopener noreferrer" onClick={() => { void hunt.profileLink(matchId, { action: "check" }).catch(() => null); }}>Open it</a>. If {site} shows an error page come back here.</span>
           <Button size="sm" onClick={onClose}>Close</Button>
         </div>
       </div>

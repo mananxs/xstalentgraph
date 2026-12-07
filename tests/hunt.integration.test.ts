@@ -435,7 +435,7 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     const row = rows.find((x) => x.name === "Asha Rao")!;
     assert.ok(row, "the candidate is in the job");
     assert.deepEqual(row.sources, ["linkedin"], "labelled LinkedIn, not GitHub");
-    assert.deepEqual(row.links, [{ source: "linkedin", url }], "View Profile opens LinkedIn");
+    assert.deepEqual(row.links, [{ source: "linkedin", url, state: "ok" }], "View Profile opens LinkedIn");
     const detail = (await hr(`/api/matches/${row.matchId}`)).body;
     const dims = detail.evaluation.dimensions;
     assert.ok(dims.experience.score !== null && dims.projects.status !== "missing", "work history and projects are now evidence");
@@ -501,9 +501,9 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(cap.status, 200, JSON.stringify(cap.body));
     const rows = (await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[];
     const withLink = rows.find((r) => r.name === "Pooja Jaiswar")!;
-    assert.deepEqual(withLink.links, [{ source: "naukri", url }]);
+    assert.deepEqual(withLink.links, [{ source: "naukri", url, state: "ok" }]);
     const detail = (await hr(`/api/matches/${withLink.matchId}`)).body;
-    assert.deepEqual(detail.links, [{ source: "naukri", url }], "the drawer gets it too");
+    assert.deepEqual(detail.links, [{ source: "naukri", url, state: "ok" }], "the drawer gets it too");
     assert.deepEqual(rows.find((r) => r.name === "Vibhuti Goel")!.links, [], "no link captured = no fake link");
     assert.ok(((await hr("/api/talent-pool")).body.candidates as J[]).some((c) => c.links?.length), "the talent pool shows links too");
   });
@@ -545,5 +545,53 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(cap.body.limitReached, true);
     assert.equal((await hr(`/api/hunt/tasks/${id}/sourcing`, { method: "POST", json: { action: "start", skipFilters: true } })).status, 200);
     assert.equal((await hr(`/api/hunt/tasks/${id}/sourcing`, { method: "POST", json: { action: "stop" } })).body.state, "stopped");
+  });
+
+  it("Shine: its own session state, automatic sourcing readiness, capture of structured cards and a link that goes stale", async () => {
+    const HBS = (naukri: string, shine: string) => agent.call("/agent/heartbeat", { deviceId: "device-test-0001", version: "2.8.0", naukri: { state: naukri }, shine: { state: shine } });
+    await HBS("signed_in", "signed_out");
+    const conn = await hr("/api/hunt/connection");
+    assert.deepEqual([conn.body.naukri, conn.body.shine], ["signed_in", "signed_out"], "the two sites are tracked separately");
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Data Engineer", description: "Snowflake and Python. Hyderabad. 6 years.", requiredSkills: ["Snowflake", "Python"], preferredSkills: [], languages: ["Python"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 6, seniority: null, workMode: null, employmentType: null } });
+    const jid = job.body.job.id;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: { limits: { source: "shine" } } });
+    const id = t.body.task.id;
+    assert.equal(t.body.task.limits.source, "shine");
+    const blocked = await hr(`/api/hunt/tasks/${id}/auto`, { method: "POST", json: { source: "shine" } });
+    assert.equal(blocked.status, 409);
+    assert.match(JSON.stringify(blocked.body), /Shine is not ready/);
+    await HBS("signed_in", "signed_in");
+    const go = await hr(`/api/hunt/tasks/${id}/auto`, { method: "POST", json: { source: "shine" } });
+    assert.equal(go.status, 202, JSON.stringify(go.body));
+    const hb = await HBS("signed_in", "signed_in");
+    const cmd = (hb.body.commands as J[]).find((c) => c.type === "apply_filters");
+    assert.equal(cmd?.payload.source, "shine", "the extension is told which site to drive");
+    assert.equal(cmd?.payload.submit, true);
+
+    const cid = "687b90d3418542effba680ed";
+    const url = `https://recruiter.shine.com/recruiter/search/profile/TOKEN/?pg=1&suid=a&search_id=a&candidate_id=${cid}`;
+    const parsed = { fullName: "Asha Verma", currentRole: "Senior Data Lead", currentCompany: "Acme Corp", headline: "Senior Data Lead at Acme Corp", skills: ["snowflake", "python"], expYears: 15.5, currentCtcLpa: 58, expectedCtcLpa: -1, location: "Hyderabad", noticePeriod: "Immediate joiner", noticeDays: 0, education: "MS/M.Sc (Science)", previous: "", prefLocations: "Bangalore" };
+    const rawText = "Asha Verma\n15 Yrs 6 Month | Rs. 56-60 Lacs | Hyderabad\nCurrent: Senior Data Lead at Acme Corp\nKey skills: snowflake (2.3Y) | python";
+    const cards = [{ position: 0, rawText, profileUrl: url, source: "shine", externalId: cid, cardKey: `shine_${cid}`, parsed }];
+    const c1 = await agent.call("/agent/capture", { taskId: id, page: 1, cards });
+    assert.equal(c1.body.captured, 1, JSON.stringify(c1.body));
+    assert.equal((await agent.call("/agent/capture", { taskId: id, page: 1, cards })).body.captured, 0, "re-delivery is idempotent");
+    const rows = await hr(`/api/jobs/${jid}/candidates`);
+    const row = (rows.body.rows ?? rows.body.candidates ?? []).find((r: J) => /Asha/.test(r.name ?? r.candidate?.name ?? ""));
+    assert.ok(row, "the Shine candidate is listed on the job");
+    assert.deepEqual(row.sources, ["shine"]);
+    const link = row.links?.find((l: J) => l.source === "shine");
+    assert.equal(link?.state, "ok", "a link seen just now opens directly");
+    assert.ok(link.url.includes(`candidate_id=${cid}`));
+    // a Shine recovery is manual; a link of another candidate is refused, the same candidate's link accepted
+    const match = row.matchId ?? row.id;
+    const rec = await hr(`/api/matches/${match}/profile-link`, { method: "POST", json: { action: "recover" } });
+    assert.equal(rec.status, 409);
+    assert.match(JSON.stringify(rec.body), /Shine/);
+    const bad = await hr(`/api/matches/${match}/profile-link`, { method: "POST", json: { action: "set", url: "https://recruiter.shine.com/recruiter/search/profile/X/?candidate_id=ffffffffffffffffffffffff" } });
+    assert.equal(bad.status, 400);
+    const good = await hr(`/api/matches/${match}/profile-link`, { method: "POST", json: { action: "set", url: `https://recruiter.shine.com/recruiter/search/profile/NEW/?candidate_id=${cid}` } });
+    assert.equal(good.status, 200, JSON.stringify(good.body));
+    assert.equal(good.body.verified, true);
   });
 });

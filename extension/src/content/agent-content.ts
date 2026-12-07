@@ -25,14 +25,32 @@ const norm = (s: string) => s.toLowerCase().replace(/["'()\s]+/g, "");
 
 export type SessionState = "signed_in" | "signed_out" | "captcha" | "expired" | "unknown";
 
-/** Pure decision from page facts, so it can be tested without a browser. */
+/**
+ * Pure decision from page facts, so it can be tested without a browser.
+ * A normal Resdex page carries an invisible reCAPTCHA badge and a "protected by reCAPTCHA" line: neither is a security check. Only a VISIBLE challenge
+ * frame counts, or challenge wording on a page that has no search form and no candidate cards.
+ */
 export function decideSession(f: { url: string; text: string; hasPassword: boolean; hasCaptchaFrame: boolean; hasSearchUi: boolean; cardCount: number }): SessionState {
   const text = f.text.toLowerCase();
-  if (f.hasCaptchaFrame || /captcha|verify (that )?you are (a )?human|unusual traffic|are you a robot/.test(text)) return "captcha";
-  if (/session (has )?expired|logged out|log ?ged in (from|on) another|please login again|your session/.test(text)) return "expired";
+  const working = f.hasSearchUi || f.cardCount > 0; // the page is the normal search / results page
+  if (f.hasCaptchaFrame || (!working && /verify (that )?you are (a )?human|unusual traffic|are you a robot|i['’]m not a robot|security check/.test(text))) return "captcha";
+  // An expiry notice usually sits on top of the page that is still there, so it counts even when cards are visible (its wording is specific).
+  if (/session (has )?expired|logged out|log ?ged in (from|on) another|please login again|your session (has )?(expired|timed out|ended)/.test(text)) return "expired";
   if (/\/(login|sign-?in|authenticate)\b/i.test(new URL(f.url, "https://resdex.naukri.com").pathname) || (f.hasPassword && !f.hasSearchUi && f.cardCount === 0)) return "signed_out";
   if (f.hasSearchUi || f.cardCount > 0) return "signed_in";
   return "unknown";
+}
+
+/** A captcha challenge the person can SEE: a sizeable, visible frame that is not the invisible badge. */
+export function captchaChallengeVisible(root: ParentNode = document): boolean {
+  const frames = [...root.querySelectorAll<HTMLIFrameElement>('iframe[src*="captcha" i],iframe[title*="captcha" i],iframe[src*="hcaptcha" i],iframe[src*="challenge" i]')];
+  return frames.some((f) => {
+    if (f.closest(".grecaptcha-badge,[class*='grecaptcha-badge']")) return false;
+    const r = f.getBoundingClientRect();
+    if (r.width < 100 || r.height < 60) return false;
+    const visible = (f as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+    return visible ? visible.call(f, { checkOpacity: true, checkVisibilityCSS: true }) : getComputedStyle(f).visibility !== "hidden";
+  });
 }
 
 export function detectSession(): SessionState {
@@ -42,7 +60,7 @@ export function detectSession(): SessionState {
     url: location.href,
     text: document.body?.innerText?.slice(0, 4000) ?? "",
     hasPassword: inputs.some((i) => i.type === "password"),
-    hasCaptchaFrame: !!document.querySelector('iframe[src*="captcha" i],iframe[src*="recaptcha" i],[class*="captcha" i]'),
+    hasCaptchaFrame: captchaChallengeVisible(),
     hasSearchUi,
     cardCount: findCards().length,
   });
@@ -102,6 +120,8 @@ export function currentPageNumber(): number | null {
 export function findSearchButton(): HTMLElement | null {
   const cardEls = findCards();
   const label = (el: HTMLElement) => txt(el.textContent || (el as HTMLInputElement).value || el.getAttribute("aria-label")).toLowerCase();
+  const exact = document.querySelector<HTMLElement>("#adv-search-btn");
+  if (exact && shown(exact) && !disabled(exact)) return exact;
   const all = [...document.querySelectorAll<HTMLElement>('button,[role="button"],input[type="submit"],input[type="button"],a[role="button"]')].filter(
     (el) => !el.closest(`[${PILL_HOST_ATTR}]`) && !cardEls.some((c) => c.contains(el)) && shown(el) && !disabled(el),
   );

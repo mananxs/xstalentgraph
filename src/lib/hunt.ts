@@ -16,7 +16,7 @@ export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = { new: "New", sourced: "Sourced", screening: "Screening", shortlisted: "Shortlisted", contacted: "Contacted", interview_scheduled: "Interview Scheduled", interviewed: "Interviewed", assessment: "Assessment", offer: "Offer", hired: "Hired", rejected: "Rejected" };
 
 export type SourceId = "naukri" | "linkedin" | "github" | "cutshort" | "direct";
-export const SOURCE_LABEL: Record<string, string> = { naukri: "Naukri", linkedin: "LinkedIn", github: "GitHub", cutshort: "Cutshort", direct: "Direct" };
+export const SOURCE_LABEL: Record<string, string> = { naukri: "Naukri", shine: "Shine", linkedin: "LinkedIn", github: "GitHub", cutshort: "Cutshort", direct: "Direct" };
 
 export interface CandidateRow {
   matchId: string;
@@ -123,14 +123,14 @@ export type RunState = "idle" | "running" | "paused" | "stopped" | "completed";
 export interface TaskView {
   id: string; jobId: string; status: string; sourcingState: RunState; aiState: RunState;
   filters: SearchFilters; filterReport: Record<string, { status: FieldStatus; detail?: string }>; configured: string[]; filtersAppliedAt: string | null;
-  limits: { maxPages: number; maxCandidates: number; delaySeconds: number; auto?: boolean }; rubricVersion: number | null;
+  limits: { maxPages: number; maxCandidates: number; delaySeconds: number; auto?: boolean; source?: "naukri" | "shine" }; rubricVersion: number | null;
   counters: { pagesDone: number; captured: number; duplicates: number; analyzed: number; failed: number; aiPending: number; aiFailed: number };
   lastError: string | null;
   events: Array<{ id: string; kind: string; message: string; at: string }>;
   commands: Array<{ id: string; type: string; status: string; result: unknown; createdAt: string; doneAt: string | null }>;
   createdAt: string;
 }
-export interface ConnectionView { connected: boolean; state: "connected" | "disconnected" | "never"; lastSeenAt: string | null; version: string | null; naukri: string; naukriCheckedAt: string | null }
+export interface ConnectionView { connected: boolean; state: "connected" | "disconnected" | "never"; lastSeenAt: string | null; version: string | null; naukri: string; naukriCheckedAt: string | null; shine: string; shineCheckedAt: string | null }
 
 const send = <T,>(method: string, path: string, json?: unknown) => request<T>(path, { method, ...(json === undefined ? {} : { body: JSON.stringify(json) }) });
 
@@ -166,7 +166,7 @@ export const hunt = {
   taskById: (id: string) => request<{ task: TaskView }>(`/api/hunt/tasks/${id}`),
   saveTask: (id: string, body: { filters?: SearchFilters; limits?: TaskView["limits"] }) => send<{ task: TaskView }>("PATCH", `/api/hunt/tasks/${id}`, body),
   /** Automatic sourcing: fill the Resdex search from the JD, run it and start sourcing, with no manual Boolean entry. */
-  auto: (id: string) => send<{ taskId: string }>("POST", `/api/hunt/tasks/${id}/auto`, {}),
+  auto: (id: string, source?: "naukri" | "shine") => send<{ taskId: string }>("POST", `/api/hunt/tasks/${id}/auto`, source ? { source } : {}),
   command: (id: string, type: "check_session" | "apply_filters") => send<{ command: { id: string } }>("POST", `/api/hunt/tasks/${id}/commands`, { type }),
   sourcing: (id: string, action: "start" | "pause" | "resume" | "stop", skipFilters = false) => send<{ state: RunState }>("POST", `/api/hunt/tasks/${id}/sourcing`, { action, skipFilters }),
   ai: (id: string, action: "start" | "pause" | "resume" | "stop") => send<{ state: RunState }>("POST", `/api/hunt/tasks/${id}/ai`, { action }),

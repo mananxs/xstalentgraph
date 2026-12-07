@@ -356,6 +356,8 @@ export interface AgentRun {
   jobId?: string;
   state: AgentRunState;
   limits: { maxPages: number; maxCandidates: number; delaySeconds: number };
+  /** Which site the run reads (default naukri). */
+  site?: "naukri" | "shine";
   /** Page the pager is on (1-based). */
   page: number;
   pagesDone: number;

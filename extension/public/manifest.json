@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "XS-Hunt",
-  "version": "2.7.0",
-  "description": "XS-Hunt for Naukri Resdex: your XS-Hunt workspace drives sourcing in your own signed-in Resdex session, scores candidates with your job rubric, and stores approved profiles and resumes.",
+  "version": "2.8.0",
+  "description": "XS-Hunt for Naukri Resdex and Shine Recruiter: your XS-Hunt workspace drives sourcing in your own signed-in recruiter session, scores candidates with your job rubric, and stores approved profiles and resumes.",
   "minimum_chrome_version": "116",
   "action": {
     "default_title": "Open XS-Hunt"
@@ -26,6 +26,7 @@
   ],
   "host_permissions": [
     "https://resdex.naukri.com/*",
+    "https://recruiter.shine.com/*",
     "https://www.linkedin.com/*",
     "http://localhost:3000/*",
     "https://www.google.com/search*",
@@ -44,6 +45,15 @@
       "js": [
         "content.js",
         "agent.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://recruiter.shine.com/*"
+      ],
+      "js": [
+        "shine.js"
       ],
       "run_at": "document_idle"
     },

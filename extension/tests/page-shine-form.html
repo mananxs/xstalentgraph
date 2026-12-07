@@ -1,0 +1,37 @@
+<!doctype html><html><body>
+<!-- Mirrors the structure of Shine's real Find Candidates form (ids, classes, tag widgets, multi-select location widget). Invented content. -->
+<form id="f">
+ <label>Boolean Search</label><input type="checkbox" id="toggleSearchType" class="cls_slider_kwds_bool" value="keyword">
+ <div class="jQueryInputTagss cls_tagger_parent"><div class="cls_tagger tagP cls_key_any_tags"></div><input type="text" name="any" id="id_any_keyword" class="tfh key cls_any" autocomplete="off"><input id="any_keyword" class="cls_hidden_input" name="any" type="hidden" value=""></div>
+ <div class="jQueryInputTagss cls_tagger_parent"><div class="cls_tagger tagP cls_key_all_tags"></div><input type="text" name="all" id="id_all_keyword" class="tfh key cls_all" autocomplete="off"><input id="all_keyword" class="cls_hidden_input" name="all" type="hidden" value=""></div>
+ <a id="id_exclude_keywords" href="javascript:void(0)">+ Exclude Keywords</a>
+ <div id="exc" class="jQueryInputTagss cls_tagger_parent" style="display:none"><div class="cls_tagger tagP"></div><input type="text" name="exclude" id="id_exclude_keyword" class="tfh key" autocomplete="off"><input class="cls_hidden_input" name="exclude" type="hidden" value=""></div>
+ <div class="jQueryInputTagss cls_tagger_parent"><div class="cls_tagger tagP"></div><input type="text" name="designation" id="id_designation" autocomplete="off"><input class="cls_hidden_input" name="designation" type="hidden" value=""></div>
+ <div class="selectTagWrapper">
+  <select name="Loc_DropDownList" id="id_Loc_DropDownList" multiple style="display:none"><option value="243">Bangalore</option><option value="2722">Bangalore Rural</option><option value="246">Hyderabad</option></select>
+  <div class="ms-parent"><button type="button" class="ms-choice" id="msbtn">Select Current location</button>
+   <div class="ms-drop" id="msdrop" style="display:none"><div class="ms-search"><input type="text" id="mssearch" autocomplete="off"></div>
+    <ul>
+     <li class="group"><label class="optgroup"><input type="checkbox" disabled style="display:none"> Top Cities</label></li>
+     <li data-n="all india"><label><input type="checkbox" name="selectItemLoc_DropDownList" value="1002"> All - Top Cities</label></li>
+     <li data-n="bangalore rural"><label><input type="checkbox" name="selectItemLoc_DropDownList" value="2722"> Bangalore Rural</label></li>
+     <li data-n="bangalore"><label><input type="checkbox" name="selectItemLoc_DropDownList" value="243"> Bangalore</label></li>
+     <li data-n="hyderabad"><label><input type="checkbox" name="selectItemLoc_DropDownList" value="246"> Hyderabad</label></li>
+    </ul></div></div></div>
+ <select name="minexp" id="id_min_experience"><option value="">Min Exp</option><option value="5">2 Yrs</option><option value="6">3 Yrs</option><option value="7">4 Yrs</option><option value="8">5 Yrs</option></select>
+ <select name="maxexp" id="id_max_experience"><option value="">Max Exp</option><option value="9">6 Yrs</option><option value="10">7 Yrs</option><option value="11">8 Yrs</option></select>
+ <select name="max_salary" id="id_max_salary"><option value="">Max Salary</option><option value="3">Rs 10 Lakh / Yr</option><option value="4">Rs 12 Lakh / Yr</option><option value="5">Rs 15 Lakh / Yr</option></select>
+ <select name="notice_period" id="id_notice_period"><option value="">Any</option><option value="2">Immediate Joiner (Upto 15 Days)</option><option value="4">upto 1 Month</option><option value="8">upto 2 Months</option></select>
+ <button type="submit" id="id_advanced_search">Search Candidates </button>
+</form>
+<script>
+// tag widgets: Enter commits a chip (like Shine's tagger)
+document.querySelectorAll('.cls_tagger_parent').forEach(w=>{const inp=w.querySelector('input[type=text]'),hid=w.querySelector('input[type=hidden]'),box=w.querySelector('.cls_tagger');
+ inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&inp.value.trim()){const v=inp.value.trim().toLowerCase();const d=document.createElement('div');d.className='tag cls_tag';d.dataset.tagValue=v;d.textContent=v;box.appendChild(d);hid.value=[hid.value,v].filter(Boolean).join(',');inp.value='';e.preventDefault();}})});
+document.getElementById('id_exclude_keywords').onclick=()=>{document.getElementById('exc').style.display='block'};
+// ms multi-select
+const drop=document.getElementById('msdrop');document.getElementById('msbtn').onclick=()=>{drop.style.display=drop.style.display==='none'?'block':'none'};
+const srch=document.getElementById('mssearch');srch.addEventListener('input',()=>{const q=srch.value.toLowerCase();drop.querySelectorAll('li:not(.group)').forEach(li=>li.classList.toggle('ms-filter-hidden',!!q&&!li.dataset.n.includes(q)));drop.querySelectorAll('li.ms-filter-hidden').forEach(l=>l.style.display='none');drop.querySelectorAll('li:not(.ms-filter-hidden):not(.group)').forEach(l=>l.style.display='')});
+drop.querySelectorAll('input[name=selectItemLoc_DropDownList]').forEach(cb=>cb.addEventListener('change',()=>{const o=[...document.getElementById('id_Loc_DropDownList').options].find(o=>o.value===cb.value);if(o)o.selected=cb.checked}));
+window.__clicked=0;document.getElementById('f').addEventListener('submit',e=>{e.preventDefault();window.__clicked++});
+</script></body></html>

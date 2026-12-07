@@ -37,4 +37,12 @@ describe("profile references", () => {
     assert.equal(sameReferences({ uname: "U1" }, { uname: "U1" }), true);
     assert.equal(sameReferences({}, { resId: "R1" }), null);
   });
+  it("Shine links: the candidate id is kept as a reference and a session link goes stale like a Resdex one", () => {
+    const url = "https://recruiter.shine.com/recruiter/search/profile/TOKEN/?pg=1&pos=2&suid=a&search_id=a&candidate_id=687b90d3418542effba680ed";
+    assert.deepEqual(refsFromUrl(url), { candidateId: "687b90d3418542effba680ed" });
+    assert.equal(linkState({ url, urlCheckedAt: new Date(now - 10 * 3600_000) }, now), "stale");
+    assert.equal(linkState({ url, urlCheckedAt: new Date(now - 600_000) }, now), "ok");
+    assert.equal(linkState({ url, urlStatus: "expired", urlCheckedAt: new Date(now) }, now), "expired");
+    assert.equal(sameReferences({ candidateId: "a1" }, { candidateId: "b2" }), false, "never another Shine candidate");
+  });
 });

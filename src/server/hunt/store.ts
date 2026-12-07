@@ -188,6 +188,8 @@ export interface ResolveInput extends IdentityProbe {
   data?: Record<string, unknown>;
   /** The job the person is first sourced for (kept with the profile references). */
   jobId?: string | null;
+  /** The site's own stable id of the person (Shine candidate id): kept with the profile references so the same person can always be found again. */
+  siteId?: string | null;
 }
 
 /**
@@ -231,7 +233,7 @@ export async function resolveCandidate(input: ResolveInput, db: Tx = prisma): Pr
   if (merged) await db.candidate.update({ where: { id: candidateId }, data: { sources: [...had, input.source] } });
   await db.candidateSource.upsert({
     where: { organizationId_source_externalId: { organizationId: org, source: input.source, externalId: input.externalId } },
-    create: { organizationId: org, candidateId, source: input.source, externalId: input.externalId, profileUrl: input.profileUrl ?? null, originalUrl: input.profileUrl ?? null, refs: refsFromUrl(input.profileUrl) as Prisma.InputJsonValue, urlStatus: input.profileUrl ? "ok" : "unknown", urlCheckedAt: input.profileUrl ? now : null, firstJobId: input.jobId ?? null, data: (input.data ?? {}) as Prisma.InputJsonValue },
+    create: { organizationId: org, candidateId, source: input.source, externalId: input.externalId, profileUrl: input.profileUrl ?? null, originalUrl: input.profileUrl ?? null, refs: { ...refsFromUrl(input.profileUrl), ...(input.siteId ? { candidateId: input.siteId } : {}) } as Prisma.InputJsonValue, urlStatus: input.profileUrl ? "ok" : "unknown", urlCheckedAt: input.profileUrl ? now : null, firstJobId: input.jobId ?? null, data: (input.data ?? {}) as Prisma.InputJsonValue },
     update: { lastSeenAt: now, profileUrl: input.profileUrl ?? undefined, data: (input.data ?? {}) as Prisma.InputJsonValue },
   });
   // The permanent references: the original link and the person's identity references are kept (never overwritten, only added to), and a link seen
@@ -239,7 +241,7 @@ export async function resolveCandidate(input: ResolveInput, db: Tx = prisma): Pr
   if (input.profileUrl) {
     const src = await db.candidateSource.findUnique({ where: { organizationId_source_externalId: { organizationId: org, source: input.source, externalId: input.externalId } }, select: { id: true, originalUrl: true, refs: true, urlStatus: true, firstJobId: true } });
     if (src) {
-      const refs = { ...((src.refs ?? {}) as Record<string, string>), ...refsFromUrl(input.profileUrl) };
+      const refs = { ...((src.refs ?? {}) as Record<string, string>), ...refsFromUrl(input.profileUrl), ...(input.siteId ? { candidateId: input.siteId } : {}) };
       await db.candidateSource.update({ where: { id: src.id }, data: { originalUrl: src.originalUrl ?? input.profileUrl, refs: refs as Prisma.InputJsonValue, firstJobId: src.firstJobId ?? input.jobId ?? null, urlStatus: "ok", urlCheckedAt: now } });
     }
   }

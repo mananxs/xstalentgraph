@@ -49,6 +49,15 @@ interface RetrievalState {
 
 export const AGENT = { activeJobAt: "agent.activeJobAt", run: "agent.run", deviceId: "agent.deviceId", processed: "agent.processed", outbox: "agent.outbox", tab: "agent.tabId", status: "agent.status", retrieval: "agent.retrieval" } as const;
 const RESDEX = "https://resdex.naukri.com/";
+/** Resdex's own "Search candidates" form. */
+const SEARCH_FORM = "https://resdex.naukri.com/v3?activeTab=advSrch";
+export type Site = "naukri" | "shine";
+/** The two sites the agent can drive. Each has its own tab, its own page script and its own fresh search form. */
+const SITES: Record<Site, { name: string; home: string; pattern: string; form: string; onForm: RegExp; files: string[]; tabKey: string; signIn: string }> = {
+  naukri: { name: "Naukri", home: RESDEX, pattern: `${RESDEX}*`, form: SEARCH_FORM, onForm: /activeTab=advSrch/, files: ["content.js", "agent.js"], tabKey: "agent.tabId", signIn: "Sign in to Resdex or solve the security check yourself" },
+  shine: { name: "Shine", home: "https://recruiter.shine.com/", pattern: "https://recruiter.shine.com/*", form: "https://recruiter.shine.com/advancedsearch/", onForm: /\/advancedsearch\//, files: ["shine.js"], tabKey: "agent.shineTabId", signIn: "Sign in to Shine Recruiter" },
+};
+const siteOf = (p: Record<string, unknown>): Site => (p.source === "shine" ? "shine" : "naukri");
 const MAX_PROCESSED = 200;
 
 export interface AgentStatus {
@@ -56,6 +65,7 @@ export interface AgentStatus {
   lastOkAt: number | null;
   error: string | null;
   naukri: string;
+  shine?: string;
   taskId: string | null;
   run: AgentRun | null;
   note: string | null;
@@ -106,60 +116,62 @@ export function createAgent(deps: AgentDeps) {
     return data as T;
   }
 
-  /* ───────────── the controlled Resdex tab ───────────── */
-  async function resdexTabs(): Promise<chrome.tabs.Tab[]> {
-    return c.tabs.query({ url: `${RESDEX}*` }).catch(() => []);
+  /* ───────────── the controlled tab of each site ───────────── */
+  async function siteTabs(site: Site): Promise<chrome.tabs.Tab[]> {
+    return c.tabs.query({ url: SITES[site].pattern }).catch(() => []);
   }
-  async function findTab(): Promise<number | null> {
-    const saved = await get<number>(AGENT.tab);
-    const tabs = await resdexTabs();
+  async function findTab(site: Site = "naukri"): Promise<number | null> {
+    const saved = await get<number>(SITES[site].tabKey);
+    const tabs = await siteTabs(site);
     if (saved && tabs.some((t) => t.id === saved)) return saved;
     const pick = tabs.find((t) => t.active) ?? tabs[0];
     if (pick?.id) {
-      await set(AGENT.tab, pick.id);
+      await set(SITES[site].tabKey, pick.id);
       return pick.id;
     }
     return null;
   }
-  async function ensureTab(): Promise<number> {
-    const existing = await findTab();
+  async function ensureTab(site: Site = "naukri"): Promise<number> {
+    const existing = await findTab(site);
     if (existing) return existing;
     // Its own small window, NOT focused: a tab in a background tab strip is throttled by Chrome (timers once a minute after a few minutes), a
     // window of its own that is merely behind other windows keeps running at normal speed, so sourcing is not slowed down.
     let tab: chrome.tabs.Tab | undefined;
     try {
-      const win = await c.windows?.create({ url: RESDEX, focused: false, state: "normal", width: 1100, height: 800 });
+      const win = await c.windows?.create({ url: SITES[site].home, focused: false, state: "normal", width: 1100, height: 800 });
       tab = win?.tabs?.[0];
     } catch {
       tab = undefined;
     }
-    tab ??= await c.tabs.create({ url: RESDEX, active: false });
+    tab ??= await c.tabs.create({ url: SITES[site].home, active: false });
     await waitComplete(tab.id!);
-    await set(AGENT.tab, tab.id);
+    await set(SITES[site].tabKey, tab.id);
     return tab.id!;
   }
   async function waitComplete(tabId: number, timeoutMs = 30_000): Promise<void> {
     const start = now();
     while (now() - start < timeoutMs) {
       const t = await c.tabs.get(tabId).catch(() => null);
-      if (!t) throw new Error("The Resdex tab was closed.");
+      if (!t) throw new Error("The tab was closed.");
       if (t.status === "complete") return;
       await sleep(400);
     }
-    throw new Error("The Resdex page did not finish loading.");
+    throw new Error("The page did not finish loading.");
   }
   async function ask<T = Json>(tabId: number, msg: Json, retried = false): Promise<T> {
     try {
       return (await c.tabs.sendMessage(tabId, msg)) as T;
     } catch (e) {
       if (retried) throw e;
-      await c.scripting.executeScript({ target: { tabId }, files: ["content.js", "agent.js"] }).catch(() => {});
+      const tab = await c.tabs.get(tabId).catch(() => null);
+      const site: Site = /shine\.com/i.test(tab?.url ?? "") ? "shine" : "naukri";
+      await c.scripting.executeScript({ target: { tabId }, files: SITES[site].files }).catch(() => {});
       await sleep(400);
       return ask<T>(tabId, msg, true);
     }
   }
-  async function sessionNow(): Promise<{ state: string; tabId: number | null }> {
-    const tabId = await findTab();
+  async function sessionNow(site: Site = "naukri"): Promise<{ state: string; tabId: number | null }> {
+    const tabId = await findTab(site);
     if (!tabId) return { state: "no_tab", tabId: null };
     try {
       const r = await ask<{ ok?: boolean; session?: string }>(tabId, { type: "AGENT_SESSION" });
@@ -230,41 +242,56 @@ export function createAgent(deps: AgentDeps) {
     const p = cmd.payload;
     switch (cmd.type) {
       case "check_session": {
-        const s = await sessionNow();
+        const s = await sessionNow(siteOf(p));
         return { status: "done", session: s.state };
       }
       case "apply_filters": {
         await adoptJob(p);
-        const tabId = await ensureTab();
+        const site = siteOf(p);
+        const S = SITES[site];
+        const tabId = await ensureTab(site);
+        if (p.submit === true) {
+          // Automatic sourcing never needs the recruiter to switch tabs or open the form: the controlled Resdex tab is taken to a FRESH search form
+          // (so nothing left over from an earlier search can leak into this one) and we wait until Resdex shows it.
+          const tab = await c.tabs.get(tabId).catch(() => null);
+          if (!S.onForm.test(tab?.url ?? "") || (site === "shine" && /\/recruiter\/search\//.test(tab?.url ?? ""))) {
+            await c.tabs.update(tabId, { url: S.form });
+            await sleep(800);
+            await waitComplete(tabId).catch(() => null);
+          }
+          const sess = await waitForSession(tabId, 25_000);
+          if (sess !== "signed_in") return { status: "failed", error: `${S.name} is not ready (${sess.replace("_", " ")}). ${S.signIn}, then start again.` };
+        }
         const fill = p.filters as SearchFill;
         const report = await ask<{ ok?: boolean; error?: string; fields?: Array<{ key: string; status: "filled" | "manual" | "missing" }> }>(tabId, { type: "FILL_RESDEX_SEARCH", fields: fill });
-        if (!report || report.ok === false) return { status: "failed", error: report?.error ?? "Resdex did not accept the search fields (is the page a Resdex search page?)." };
+        if (!report || report.ok === false) return { status: "failed", error: report?.error ?? `${S.name} did not accept the search fields (is the page a ${S.name} search page?).` };
         await sleep(600); // let the form settle before reading it back
         const filled = Object.fromEntries((report.fields ?? []).map((f) => [f.key, f.status]));
         const verify = await ask<{ ok?: boolean; fields?: Record<string, FieldVerdict> }>(tabId, { type: "AGENT_VERIFY_FILTERS", fill, filled });
         if (!verify?.fields) return { status: "failed", error: "The filters were typed but could not be read back, so they are not confirmed." };
         if (p.submit !== true) return { status: "done", fields: verify.fields };
         // Automatic sourcing: only a CONFIRMED form is submitted, and never into a login page or a security check.
-        const before = await sessionNow();
-        if (before.state !== "signed_in") return { status: "failed", error: `Naukri is not ready (${before.state.replace("_", " ")}). Sign in to Resdex or solve the security check yourself, then start again.` };
+        const before = await sessionNow(site);
+        if (before.state !== "signed_in") return { status: "failed", error: `${S.name} is not ready (${before.state.replace("_", " ")}). ${S.signIn}, then start again.` };
         const click = await ask<{ ok?: boolean; error?: string }>(tabId, { type: "AGENT_SUBMIT_SEARCH" }).catch(() => null);
         if (!click?.ok) return { status: "done", fields: verify.fields, submitted: false };
         const cards = await waitForCards(tabId, 45_000);
-        const after = await sessionNow();
-        if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `Naukri stopped the search (${after.state.replace("_", " ")}). Solve it yourself on the Resdex tab, then start again.` };
-        if (cards === 0) return { status: "failed", error: "The search ran but no candidate cards appeared. Check the filters on the Resdex tab." };
+        const after = await sessionNow(site);
+        if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `${S.name} stopped the search (${after.state.replace("_", " ")}). Sort it out yourself on the ${S.name} tab, then start again.` };
+        if (cards === 0) return { status: "failed", error: `The search ran but no candidate cards appeared. Check the filters on the ${S.name} tab.` };
         return { status: "done", fields: verify.fields, submitted: true, cards };
       }
       case "start_sourcing":
       case "resume_sourcing": {
         await adoptJob(p);
         const limits = (p.limits as AgentRun["limits"] | undefined) ?? undefined;
-        const run = await setRun({ taskId: cmd.taskId, jobId: (p.job as JobSummary | undefined)?.id, state: "running", ...(limits ? { limits } : {}) });
-        const tabId = await ensureTab();
-        const s = await sessionNow();
+        const site = siteOf(p);
+        const run = await setRun({ taskId: cmd.taskId, jobId: (p.job as JobSummary | undefined)?.id, state: "running", site, ...(limits ? { limits } : {}) });
+        const tabId = await ensureTab(site);
+        const s = await sessionNow(site);
         if (s.state !== "signed_in") {
           await setRun({ taskId: cmd.taskId, state: "paused" });
-          return { status: "failed", error: `Naukri is not ready (${s.state.replace("_", " ")}). Sign in to Resdex and start again.` };
+          return { status: "failed", error: `${SITES[site].name} is not ready (${s.state.replace("_", " ")}). ${SITES[site].signIn} and start again.` };
         }
         await ask(tabId, { type: "AGENT_RUN" }).catch(() => null);
         return { status: "done", state: run.state };
@@ -282,6 +309,19 @@ export function createAgent(deps: AgentDeps) {
       default:
         return { status: "failed", error: `Unknown command ${cmd.type}` };
     }
+  }
+
+  /** Waits until the Resdex tab shows a definite state (the form, a login page, a security check); "unknown" while the page is still loading. */
+  async function waitForSession(tabId: number, timeoutMs: number): Promise<string> {
+    const start = now();
+    let state = "unknown";
+    while (now() - start < timeoutMs) {
+      const r = await ask<{ session?: string }>(tabId, { type: "AGENT_SESSION" }).catch(() => null);
+      state = r?.session ?? "unknown";
+      if (state !== "unknown") return state;
+      await sleep(1000);
+    }
+    return state;
   }
 
   /** Waits (up to timeoutMs) for result cards to show up on the Resdex page; 0 when none did. Tolerates the page navigating meanwhile. */
@@ -422,7 +462,7 @@ export function createAgent(deps: AgentDeps) {
   async function keepRunnerAlive() {
     const run = await get<AgentRun>(AGENT.run);
     if (run?.state !== "running") return;
-    const tabId = await findTab();
+    const tabId = await findTab(run.site ?? "naukri");
     if (tabId) await ask(tabId, { type: "AGENT_RUN" }).catch(() => null);
   }
 
@@ -434,17 +474,18 @@ export function createAgent(deps: AgentDeps) {
     try {
       const cfg = await get<Config>(K.config);
       if (!cfg?.apiKey) return;
-      const s = await sessionNow();
+      const s = await sessionNow("naukri");
+      const sh = await sessionNow("shine");
       await flushOutbox().catch(() => {});
       let hb: { commands: Command[]; tasks: Array<{ id: string; sourcingState: string }>; activeJob?: (Json & { at: string }) | null};
       try {
-        hb = await api("/agent/heartbeat", { deviceId: await deviceId(), version, activeJobAt: (await get<string>(AGENT.activeJobAt)) ?? undefined, naukri: { state: s.state === "unknown" ? "unknown" : s.state, tabOpen: s.tabId !== null } });
+        hb = await api("/agent/heartbeat", { deviceId: await deviceId(), version, activeJobAt: (await get<string>(AGENT.activeJobAt)) ?? undefined, naukri: { state: s.state === "unknown" ? "unknown" : s.state, tabOpen: s.tabId !== null }, shine: { state: sh.state === "unknown" ? "unknown" : sh.state, tabOpen: sh.tabId !== null } });
       } catch (e) {
         await patchStatus({ connected: false, error: (e as Error).message, naukri: s.state });
         return;
       }
       const run = (await get<AgentRun>(AGENT.run)) ?? null;
-      await patchStatus({ connected: true, lastOkAt: now(), error: null, naukri: s.state, taskId: run?.taskId ?? null, run });
+      await patchStatus({ connected: true, lastOkAt: now(), error: null, naukri: s.state, shine: sh.state, taskId: run?.taskId ?? null, run });
 
       // The job uploaded / opened in XS-Hunt becomes this extension's job by itself.
       if (hb.activeJob?.job) {

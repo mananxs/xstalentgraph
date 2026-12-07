@@ -1,5 +1,6 @@
 import { setActiveJob } from "@/server/hunt/activeJob";
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db";
 import { parseCard } from "@/server/extension/cardParse";
@@ -35,13 +36,15 @@ export interface ConnectionView {
   /** signed_in | signed_out | captcha | expired | no_tab | unknown, exactly as last observed in the Resdex tab. Stale when disconnected. */
   naukri: string;
   naukriCheckedAt: string | null;
+  shine: string;
+  shineCheckedAt: string | null;
 }
 
 export async function connectionView(recruiterId: string, now = Date.now()): Promise<ConnectionView> {
   const row = await prisma.extensionConnection.findFirst({ where: { recruiterId }, orderBy: { lastSeenAt: "desc" } });
-  if (!row) return { connected: false, state: "never", lastSeenAt: null, version: null, naukri: "unknown", naukriCheckedAt: null };
+  if (!row) return { connected: false, state: "never", lastSeenAt: null, version: null, naukri: "unknown", naukriCheckedAt: null, shine: "unknown", shineCheckedAt: null };
   const connected = now - row.lastSeenAt.getTime() < HEARTBEAT_FRESH_MS;
-  return { connected, state: connected ? "connected" : "disconnected", lastSeenAt: row.lastSeenAt.toISOString(), version: row.version, naukri: connected ? row.naukriState : "unknown", naukriCheckedAt: row.naukriCheckedAt?.toISOString() ?? null };
+  return { connected, state: connected ? "connected" : "disconnected", lastSeenAt: row.lastSeenAt.toISOString(), version: row.version, naukri: connected ? row.naukriState : "unknown", naukriCheckedAt: row.naukriCheckedAt?.toISOString() ?? null, shine: connected ? row.shineState : "unknown", shineCheckedAt: row.shineCheckedAt?.toISOString() ?? null };
 }
 
 export async function taskEvent(taskId: string, kind: string, message: string, data: Record<string, unknown> = {}) {
@@ -62,7 +65,10 @@ export async function createTask(job: JobDetails, recruiter: RecruiterContext, o
 
 /** Messages to the extension are idempotent: the same messageId is never created twice. */
 export async function queueCommand(taskId: string, type: string, payload: Record<string, unknown> = {}) {
-  return prisma.sourcingCommand.create({ data: { taskId, type, payload: json(payload), messageId: randomUUID() } });
+  // Every command says which site it is for (the task's own source), so the extension drives the right tab.
+  const task = await prisma.sourcingTask.findUnique({ where: { id: taskId }, select: { limits: true } });
+  const source = limitsSchema.safeParse(task?.limits ?? {}).data?.source ?? "naukri";
+  return prisma.sourcingCommand.create({ data: { taskId, type, payload: json({ source, ...payload }), messageId: randomUUID() } });
 }
 
 /** What the extension needs to know about the job: summary (title, rubric, search plan) so its scoring uses the right job. */
@@ -113,7 +119,7 @@ export async function controlSourcing(taskId: string, recruiter: RecruiterContex
   const from = task.sourcingState as RunState;
   const next: RunState = action === "start" ? "running" : action === "resume" ? "running" : action === "pause" ? "paused" : "stopped";
   if (action === "start" && from === "running") throw new HttpError(409, "Sourcing is already running.");
-  if (action === "start" && !task.filtersAppliedAt && !opts.skipFilters) throw new HttpError(409, "Apply the search filters on Naukri first, so you can review them before sourcing starts.");
+  if (action === "start" && !task.filtersAppliedAt && !opts.skipFilters) throw new HttpError(409, `Apply the search filters on ${limitsSchema.parse(task.limits).source === "shine" ? "Shine" : "Naukri"} first, so you can review them before sourcing starts.`);
   if (action === "pause" && from !== "running") throw new HttpError(409, "Sourcing is not running.");
   if (action === "resume" && from !== "paused") throw new HttpError(409, "Sourcing is not paused.");
   if (action === "stop" && (from === "idle" || from === "stopped" || from === "completed")) throw new HttpError(409, "Sourcing is not active.");
@@ -144,11 +150,34 @@ export class HttpError extends Error {
 
 // ---------------------------------------------------------------------------------------------------- capture (extension)
 
+/** A card the page agent already structured (Shine reads its results from the page data, so nothing has to be guessed from text). */
+export const incomingParsedSchema = z.object({
+  fullName: z.string().max(200),
+  currentRole: z.string().max(300).default(""),
+  currentCompany: z.string().max(300).default(""),
+  headline: z.string().max(400).default(""),
+  skills: z.array(z.string().max(60)).max(60).default([]),
+  expYears: z.number().min(-1).max(70).default(-1),
+  currentCtcLpa: z.number().min(-1).max(2000).default(-1),
+  expectedCtcLpa: z.number().min(-1).max(2000).default(-1),
+  location: z.string().max(200).default(""),
+  noticePeriod: z.string().max(80).default(""),
+  noticeDays: z.number().min(-1).max(365).default(-1),
+  education: z.string().max(600).default(""),
+  previous: z.string().max(600).default(""),
+  prefLocations: z.string().max(300).default(""),
+});
+
 export interface IncomingCard {
   cardKey?: string;
   position: number;
   rawText: string;
   profileUrl?: string | null;
+  /** Site the card was read from. Defaults to the task's own source. */
+  source?: "naukri" | "shine";
+  /** The site's own stable id of the person (Shine: the 24-character candidate id). */
+  externalId?: string | null;
+  parsed?: z.infer<typeof incomingParsedSchema> | null;
 }
 
 /**
@@ -165,7 +194,9 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
   let skipped = 0;
 
   for (const card of cards.slice(0, 60)) {
-    const parsed = parseCard(card.rawText);
+    const source = card.source ?? limits.source;
+    const given = card.parsed ? incomingParsedSchema.safeParse(card.parsed) : null;
+    const parsed = given?.success ? given.data : parseCard(card.rawText);
     if (!parsed.fullName) {
       skipped += 1;
       continue;
@@ -181,14 +212,15 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
         const exists = await tx.capturedCandidate.findUnique({ where: { taskId_cardKey: { taskId, cardKey } }, select: { id: true, candidateId: true } });
         if (exists) {
           // Already delivered earlier. The link of THIS sighting is still the freshest one: keep the saved current link up to date.
-          if (exists.candidateId && card.profileUrl && /^https?:/.test(card.profileUrl)) await refreshSeenLink(tx, { organizationId: task.organizationId, candidateId: exists.candidateId, source: "naukri", url: card.profileUrl });
+          if (exists.candidateId && card.profileUrl && /^https?:/.test(card.profileUrl)) await refreshSeenLink(tx, { organizationId: task.organizationId, candidateId: exists.candidateId, source, url: card.profileUrl });
           return null;
         }
         const resolved = await resolveCandidate(
           {
             organizationId: task.organizationId,
-            source: "naukri",
+            source,
             externalId: key,
+            siteId: card.externalId ?? null,
             jobId: task.jobId,
             name: parsed.fullName,
             profileUrl: card.profileUrl && /^https?:/.test(card.profileUrl) ? card.profileUrl : null,
@@ -201,7 +233,7 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
         );
         const before = await tx.candidate.findUniqueOrThrow({ where: { id: resolved.candidateId }, select: { primarySource: true, headline: true, location: true, skills: true, fullProfile: true } });
         if (!before.fullProfile) {
-          const own = before.primarySource === "naukri";
+          const own = before.primarySource === source;
           await tx.candidate.update({
             where: { id: resolved.candidateId },
             data: {

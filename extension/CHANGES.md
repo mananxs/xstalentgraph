@@ -1,3 +1,24 @@
+## 2.8.0
+- **Shine Recruiter** as a second sourcing site, the same way as Naukri: pick Shine in XS-Hunt, press Start automatic sourcing, and the extension fills Shine's Find Candidates form from the JD, reads it back, presses Search Candidates, reads the result cards (from the page data, 40 per page) and moves through the pages by itself. Opens Shine in its own window when no Shine tab is open.
+- Reads career facts only. Phone numbers, tokens and cookies are never read, stored or sent; profiles are not opened and resumes are not downloaded (this costs "searches", not profile views).
+- Heartbeat now reports a Shine session state next to the Naukri one.
+
+## 2.7.4
+- Fills the real Resdex form: turns on the **Keywords** Boolean switch (not the Designation one), types into `boolKeywords`, presses `#adv-search-btn`.
+
+# XS-Hunt extension 2.7.3
+
+* **Keywords box and Boolean switch found on the current Resdex form.** The box says "Enter keywords like skills, designation and company" (its own wording names other fields, so it was rejected), and the switch is plain text "Boolean off".
+* **No switching tabs.** Automatic sourcing takes the controlled Resdex tab to a fresh search form itself, waits for it, fills it, reads it back and searches. If no Resdex tab exists, one is opened in its own window.
+
+# XS-Hunt extension 2.7.2
+
+* **Location is now actually chosen.** Resdex's location box is a typeahead: typed text is only a query until a suggestion is clicked. The extension now clicks the suggestion that is the same place (Bangalore = Bengaluru), never "Bangalore Rural" for "Bangalore".
+
+# XS-Hunt extension 2.7.1
+
+* **Fixed a false "security check".** A normal Resdex page has an invisible reCAPTCHA badge and a "protected by reCAPTCHA" line; both were mistaken for a captcha, which blocked automatic sourcing. Now only a challenge frame you can SEE, or challenge wording on a page without the search form and cards, counts.
+
 # XS-Hunt extension 2.7
 
 * **Automatic sourcing.** `apply_filters` can now submit: after the form is filled AND read back, the extension presses the Resdex Search button once, waits for the cards, and refuses to go on into a login page or a security check. Resdex is opened in its own unfocused window when no tab exists.

@@ -197,3 +197,12 @@ export function primaryLocation(locations: readonly string[]): NormalizedLocatio
 export function locationValue(n: NormalizedLocation): string {
   return n.kind === "city" ? n.city! : n.kind === "country" ? n.country! : n.label;
 }
+
+/** Every spelling that identifies the same place as `raw` ("Bangalore" -> bangalore, bengaluru, blr ...), lower case, for matching a suggestion list. */
+export function placeNames(raw: string): string[] {
+  const n = normalizeLocation(raw);
+  const base = fold(raw);
+  if (!n.known) return base ? [base] : [];
+  const entry = LOCATIONS.find((e) => (e.kind === "city" ? e.city : e.country) === (n.city ?? n.country));
+  return [...new Set([base, ...(entry ? namesOf(entry) : [])])];
+}
