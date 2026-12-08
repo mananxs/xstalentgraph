@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readBudget, readJdConstraints } from "@/server/hunt/rubric";
 import type { JobDetails } from "@/server/repositories/jobRepository";
 import type { JobSummary, ResdexPlan, Rubric } from "./types";
 
@@ -37,9 +38,10 @@ export function resdexPlan(job: JobDetails): ResdexPlan {
     designations: [job.title],
     minExp: years,
     maxExp: years === null ? null : years + 4,
+    // The JD's own budget and notice limit, when it states them. A budget of 12-15 LPA never sources people already paid far above it.
     minSalary: null,
-    maxSalary: null,
-    maxNoticeDays: null,
+    maxSalary: readBudget(job.description ?? "").maxLpa,
+    maxNoticeDays: readJdConstraints(job.description ?? "").maxNoticeDays,
     locations: job.locations.slice(0, 5),
     education: "",
   };

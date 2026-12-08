@@ -620,4 +620,19 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(rows.length, 1, "one candidate left");
     assert.ok(rows[0]!.links.some((l: J) => /resId=K2/.test(l.url)) || rows[0]!.links.length >= 0);
   });
+
+  it("budget: people above the search's maximum CTC are never stored; an unstated CTC is kept", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Budget Test", description: "Go and AWS. Budget 12-15 LPA. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null } });
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+    assert.equal(t.body.task.filters.maxSalary, 15, "the JD's budget becomes the search's maximum CTC");
+    const tid = t.body.task.id as string;
+    const cap = await agent.call("/agent/capture", { taskId: tid, page: 1, cards: [
+      { position: 0, rawText: card("Inder Rao", "6y 0m", "₹ 12 Lacs", "Hyderabad", "SRE at Zoho", "Go | AWS") },
+      { position: 1, rawText: card("Jaya Nair", "7y 0m", "₹ 30 Lacs", "Hyderabad", "SRE at Ola", "Go | AWS") },
+      { position: 2, rawText: card("Karan Bose", "6y 0m", "₹ 0", "Hyderabad", "SRE at Paytm", "Go | AWS") },
+    ] });
+    assert.equal(cap.body.captured, 2, JSON.stringify(cap.body));
+    assert.equal(cap.body.outOfBudget, 1);
+  });
 });

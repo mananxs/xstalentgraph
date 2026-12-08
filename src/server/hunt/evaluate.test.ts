@@ -19,8 +19,8 @@ const strong: CandidateFacts = {
 
 describe("JD constraints", () => {
   it("reads budget, notice and education only when the JD states them", () => {
-    assert.deepEqual(readJdConstraints(job.description), { maxLpa: 30, maxNoticeDays: 30, education: ["B.Tech"] });
-    assert.deepEqual(readJdConstraints("Great job."), { maxLpa: null, maxNoticeDays: null, education: [] });
+    assert.deepEqual(readJdConstraints(job.description), { minLpa: null, maxLpa: 30, maxNoticeDays: 30, education: ["B.Tech"] });
+    assert.deepEqual(readJdConstraints("Great job."), { minLpa: null, maxLpa: null, maxNoticeDays: null, education: [] });
   });
 });
 

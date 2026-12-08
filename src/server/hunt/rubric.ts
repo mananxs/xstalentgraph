@@ -104,12 +104,33 @@ const EDUCATION_WORDS: Array<[RegExp, string]> = [
   [/\bbca\b/i, "BCA"],
 ];
 
+const NUM = "(\\d{1,3}(?:\\.\\d+)?)";
+const UNIT = "(?:lpa|lacs?|lakhs?|lakh\\s*p\\.?a\\.?|l\\.?p\\.?a\\.?)\\b";
+const SEP = "\\s*(?:-|\u2013|\u2014|to|upto|up to)\\s*";
+/** "12-15 LPA", "12 – 15 lakhs", "12 to 15 Lacs", "₹12L - ₹15L" (a range with a salary unit is unambiguous: "5-8 years" has none). */
+const RANGE = new RegExp(`(?:₹|rs\\.?|inr)?\\s*${NUM}\\s*(?:l\\b|${UNIT})?${SEP}(?:₹|rs\\.?|inr)?\\s*${NUM}\\s*(?:l\\b|${UNIT})`, "i");
+const CAP = new RegExp(`(?:up to|upto|budget|ctc|max(?:imum)?|salary|compensation|package|offer)[^\\d\\n]{0,25}(?:₹|rs\\.?|inr)?\\s*${NUM}\\s*(?:l\\b|${UNIT})`, "i");
+
+/** The salary budget the JD states, in LPA: a bracket (min and max) or a single cap. null when it states none. Never invents one. */
+export function readBudget(text: string): { minLpa: number | null; maxLpa: number | null } {
+  const r = RANGE.exec(text);
+  if (r) {
+    const lo = Number(r[1]);
+    const hi = Number(r[2]);
+    if (hi >= lo && hi > 0 && hi < 500) return { minLpa: lo, maxLpa: hi };
+  }
+  const c = CAP.exec(text);
+  const v = c ? Number(c[1]) : NaN;
+  return Number.isFinite(v) && v > 0 && v < 500 ? { minLpa: null, maxLpa: v } : { minLpa: null, maxLpa: null };
+}
+
 /** Reads budget / notice / education requirements out of the JD text when it states them. Never invents any. */
-export function readJdConstraints(text: string): { maxLpa: number | null; maxNoticeDays: number | null; education: string[] } {
-  const budget = /(?:up to|upto|budget|ctc)[^\d]{0,15}(\d{1,3}(?:\.\d+)?)\s*(?:-\s*(\d{1,3}(?:\.\d+)?)\s*)?(?:lpa|lacs?|lakhs?)/i.exec(text);
+export function readJdConstraints(text: string): { minLpa: number | null; maxLpa: number | null; maxNoticeDays: number | null; education: string[] } {
+  const budget = readBudget(text);
   const notice = /notice(?: period)?[^\d]{0,20}(\d{1,3})\s*days?/i.exec(text) ?? /(immediate)\s*joiner/i.exec(text);
   return {
-    maxLpa: budget ? Number(budget[2] ?? budget[1]) : null,
+    minLpa: budget.minLpa,
+    maxLpa: budget.maxLpa,
     maxNoticeDays: notice ? (notice[1] === "immediate" || /immediate/i.test(notice[1] ?? "") ? 15 : Number(notice[1])) : null,
     education: EDUCATION_WORDS.filter(([re]) => re.test(text)).map(([, name]) => name),
   };
@@ -187,7 +208,7 @@ export function defaultRubric(job: JobDetails & { rawText?: string | null }): Ru
     education: { required: c.education, certifications: readCertifications(text) },
     tools: { tools },
     softskills: { softSkills: readSoftSkills(text) },
-    compensation: { minLpa: null, maxLpa: c.maxLpa },
+    compensation: { minLpa: c.minLpa, maxLpa: c.maxLpa },
     availability: { maxNoticeDays: c.maxNoticeDays ?? 60 },
     location: { locations: job.locations, remote: job.remoteAllowed },
   };

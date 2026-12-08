@@ -193,11 +193,19 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
   let captured = 0;
   let duplicates = 0;
   let skipped = 0;
+  let outOfBudget = 0;
+  // The search's own salary limits are enforced HERE too, whatever the site did with its filter: a card whose current CTC is stated and is above the
+  // maximum (or below the minimum) is not stored. An unstated CTC is kept: it is unknown, not a mismatch.
+  const salary = filtersSchema.safeParse(task.filters).data;
 
   for (const card of cards.slice(0, 60)) {
     const source = card.source ?? limits.source;
     const given = card.parsed ? incomingParsedSchema.safeParse(card.parsed) : null;
     const parsed = given?.success ? given.data : parseCard(card.rawText);
+    if (salary && parsed.currentCtcLpa > 0 && ((salary.maxSalary !== null && parsed.currentCtcLpa > salary.maxSalary) || (salary.minSalary !== null && parsed.currentCtcLpa < salary.minSalary))) {
+      outOfBudget += 1;
+      continue;
+    }
     if (!parsed.fullName) {
       skipped += 1;
       continue;
@@ -273,9 +281,9 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
     data: { capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) } },
     select: { capturedCount: true, pagesDone: true },
   });
-  await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates } });
+  await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates, outOfBudget } });
   const limitReached = updated.capturedCount >= limits.maxCandidates || updated.pagesDone >= limits.maxPages;
-  return { captured, duplicates, skipped, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
+  return { captured, duplicates, skipped, outOfBudget, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
 }
 
 

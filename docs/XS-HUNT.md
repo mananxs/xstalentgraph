@@ -245,3 +245,8 @@ Database: migration `20261208000000_shine_source` adds `extension_connections.sh
 - **Names.** Site banners ("AI found", "Strong match", "Recommended" ...) are no longer taken as a candidate's name.
 - **One profile button per site** on a card (the freshest link), instead of one per saved sighting.
 - **Shine in the UI.** The job page shows one extension strip per selected site; the Find Candidates panel opens on the site chosen; Shine needs extension 2.8.0+ and the platform says so when the connected extension is older.
+
+## Budget and notice from the JD
+- The search plan now takes the JD's stated salary budget (a bracket such as "12-15 LPA", or a cap such as "up to 15 LPA") as the search's **Current CTC max**, and the JD's notice limit as the notice filter. Before, both were always left empty.
+- The limit is also enforced on the platform when cards arrive: a candidate whose current CTC is stated and is above the maximum (or below a minimum, when one is set) is **not stored** (counted as "outOfBudget"). An unstated CTC is kept. Naukri or Shine ignoring their own filter can therefore no longer bring in people above the budget.
+- The minimum is not set from the JD by default (someone on 9 LPA may well take 12-15); set *Current CTC min* in the filters if you want it.
