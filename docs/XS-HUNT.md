@@ -235,3 +235,13 @@ Shine works like Naukri: **the HR keeps being signed in to Shine Recruiter in th
 **Not mapped yet** (reported as *Unsupported*, never as applied): education / degree, minimum salary, current company, industry. Shine's own Boolean switch is left off; the JD's terms are entered into Shine's *any / all / exclude* keyword boxes, which are what the search really uses.
 
 Database: migration `20261208000000_shine_source` adds `extension_connections.shineState / shineCheckedAt` (idempotent). No other table changed: the Shine source is a value in the existing `source` columns.
+
+## Scoring calibration, duplicates and Shine UI (platform update)
+
+- **Resumes are read in full.** The AI prompt used to carry only the first 6,000 characters of a candidate's text, so a long resume (20 years of experience) lost its later roles and the missing evidence counted against the candidate. It now carries up to 22,000 characters, and the job description up to 8,000.
+- **Blend by basis.** A profile card is thin, so the checklist (rubric) leads: 65 % checklist + 35 % the AI's holistic score. A full resume shows the whole person, so it is 50 / 50. The holistic prompt now has fixed calibration bands (90+ exceptional, 80-89 strong, 70-79 good with gaps, 60-69 moderate, 40-59 weak) and says a missing nice-to-have costs a few points, not a band.
+- **Re-score resumes** (job page): scores the stored resumes of the job again with the current engine, a few per call. Existing Resume Match scores were produced with the shorter text, so use it once.
+- **Duplicates** (job page): finds candidates that look like the same person across Naukri, Shine, LinkedIn and resumes (same e-mail or phone; same name and company; or same name, experience and city) and merges them only when confirmed. Sources, profile links, resumes, evaluations, notes and history move to the kept candidate. *Fix banner names* repairs candidates saved as "AI found" and the like.
+- **Names.** Site banners ("AI found", "Strong match", "Recommended" ...) are no longer taken as a candidate's name.
+- **One profile button per site** on a card (the freshest link), instead of one per saved sighting.
+- **Shine in the UI.** The job page shows one extension strip per selected site; the Find Candidates panel opens on the site chosen; Shine needs extension 2.8.0+ and the platform says so when the connected extension is older.

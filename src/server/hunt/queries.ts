@@ -71,7 +71,8 @@ export function profileLinks(
   const add = (source: string, url: string | null | undefined, rec?: { urlStatus?: string | null; urlCheckedAt?: Date | string | null }) => {
     const u = (url ?? "").trim();
     const src = normalizeSource(source);
-    if (!/^https?:\/\//i.test(u) || out.some((x) => x.url === u)) return;
+    // ONE link per site: the freshest. Older links of the same person on the same site are history, not extra buttons.
+    if (!/^https?:\/\//i.test(u) || out.some((x) => x.url === u) || seenSources.has(src)) return;
     out.push({ source: src, url: u, state: linkState({ url: u, urlStatus: rec?.urlStatus ?? null, urlCheckedAt: rec?.urlCheckedAt ?? null }, now) });
     seenSources.add(src);
   };
@@ -80,7 +81,8 @@ export function profileLinks(
   const primary = recs.find((r) => normalizeSource(r.source) === normalizeSource(c.primarySource));
   if (primary) add(primary.source, primary.profileUrl, primary);
   add(c.primarySource, c.profileUrl, primary && primary.profileUrl === c.profileUrl ? primary : undefined);
-  for (const r of recs) add(r.source, r.profileUrl, r);
+  const fresh = (r: { urlCheckedAt?: Date | string | null }) => (r.urlCheckedAt ? new Date(r.urlCheckedAt).getTime() : 0);
+  for (const r of [...recs].sort((a, b) => fresh(b) - fresh(a))) add(r.source, r.profileUrl, r);
   return out;
 }
 

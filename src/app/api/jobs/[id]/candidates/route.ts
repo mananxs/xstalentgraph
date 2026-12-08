@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 const query = z.object({
-  source: z.enum(["naukri", "linkedin", "github", "cutshort", "direct"]).optional(),
+  source: z.enum(["naukri", "shine", "linkedin", "github", "cutshort", "direct"]).optional(),
   stage: z.string().max(40).optional(),
   tier: z.enum(["strong", "potential", "weak", "provisional", "needs_info"]).optional(),
   q: z.string().max(100).optional(),

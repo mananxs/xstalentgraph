@@ -127,19 +127,25 @@ const answer = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("AI judge: semantic grading + hybrid score", () => {
-  it("gives transferable credit, blends 75 / 25 with the holistic score and keeps the summary", async () => {
+  it("gives transferable credit, blends 65 / 35 (profile) with the holistic score and keeps the summary", async () => {
     replies = [answer()];
     const j = await withAiScope(() => judgeCandidate(sj, rubric, bq));
     assert.ok(isAiEngine(j.engine), j.engine);
     const r = j.result;
     assert.equal(r.dimensions.skills!.items!.find((i) => i.item === "Snowflake")!.level, "TRANSFERABLE");
     assert.equal(r.holisticScore, 88);
-    assert.equal(r.total, Math.round(0.75 * r.rubricScore + 0.25 * 88) === r.total ? r.total : Math.round(0.75 * r.rubricScore + 0.25 * 88), "total is the 75/25 blend");
-    assert.ok(Math.abs(r.total - (0.75 * r.rubricScore + 0.25 * 88)) <= 1);
+    assert.ok(Math.abs(r.total - (0.65 * r.rubricScore + 0.35 * 88)) <= 1, "a profile card: 65 % checklist, 35 % holistic");
     assert.match(r.recruiterSummary, /same work as Snowflake/);
     assert.equal(j.summary, r.recruiterSummary);
     assert.ok(r.total >= 75, `${r.total}`);
     assert.deepEqual(r.missingSkills, []);
+  });
+
+  it("a full resume counts the holistic judgement as much as the checklist (50 / 50)", async () => {
+    replies = [answer()];
+    const j = await withAiScope(() => judgeCandidate(sj, rubric, bq, { basis: "resume" }));
+    const r = j.result;
+    assert.ok(Math.abs(r.total - (0.5 * r.rubricScore + 0.5 * 88)) <= 1, `${r.total} vs rubric ${r.rubricScore}`);
   });
 
   it("a DIRECT claim the text cannot support is downgraded (no invented experience)", () => {

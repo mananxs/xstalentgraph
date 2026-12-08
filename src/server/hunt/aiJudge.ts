@@ -4,7 +4,7 @@ import { type ScoringJob } from "@/server/ai/heuristic";
 import { createLogger } from "@/server/logger";
 import { normalizeName } from "@/server/extension/names";
 import { DIMENSION_LABEL, type DimensionKey, type RubricData } from "./rubric";
-import { creditOf, describeItems, EVIDENCE_CREDIT, evaluateCandidate, finish, scoreFromItems, skillsInfo, type CandidateFacts, type DimensionResult, type EvaluationResult, type EvidenceItem, type EvidenceKind, type EvidenceLevel } from "./evaluate";
+import { creditOf, describeItems, EVIDENCE_CREDIT, evaluateCandidate, finish, RUBRIC_SHARE_BY_BASIS, scoreFromItems, skillsInfo, type CandidateFacts, type DimensionResult, type EvaluationResult, type EvidenceItem, type EvidenceKind, type EvidenceLevel } from "./evaluate";
 import { textHasSkill } from "@/server/ai/heuristic";
 
 const log = createLogger("ai-judge");
@@ -116,7 +116,7 @@ const SYSTEM = [
   "Other dimensions get an integer 0-100 (90+ clearly exceeds the need, 70-89 meets it, 50-69 partly, 25-49 weakly, 0-24 contradicts it);",
   "if the text gives NO evidence for a dimension return score null (it then earns no points, so use null only when the text truly has nothing on it, and never guess);",
   "do not reward keyword stuffing; skills shown in roles and achievements outweigh a keyword list.",
-  "THEN, separately, give a holistic_recruiter_score (0-100): your overall top-down judgement of how good a hire this candidate would be for THIS job, as a senior hiring manager who looks at the whole person (career trajectory, seniority, impact, transferable strengths), not at the checklist; and a recruiter_summary of 2 or 3 plain sentences that say WHY the candidate is or is not a fit (name the strongest evidence and the biggest gap).",
+  "THEN, separately, give a holistic_recruiter_score (0-100): your overall top-down judgement of how good a hire this candidate would be for THIS job, as a senior hiring manager who looks at the whole person (career trajectory, seniority, impact, transferable strengths), not at the checklist. Use the SAME calibration every time: 90-100 exceptional (meets every must-have and the seniority, with proven impact); 80-89 strong fit (meets the core must-haves and the seniority; a few nice-to-haves or one domain-specific tool missing); 70-79 good fit with real gaps; 60-69 moderate (some must-haves missing); 40-59 weak; below 40 not a fit. A missing nice-to-have or a domain-specific tool that a strong candidate could learn costs a few points, not a whole band; a missing must-have costs more. Do not be harsh or generous: aim for the score a careful peer reviewer would give. And a recruiter_summary of 2 or 3 plain sentences that say WHY the candidate is or is not a fit (name the strongest evidence and the biggest gap).",
   "Answer with JSON only.",
 ].join(" ");
 
@@ -151,12 +151,12 @@ function promptFor(job: ScoringJob & { description: string }, rubric: RubricData
   ].filter(Boolean).join("; ");
   return [
     `JOB: ${job.title}`,
-    `Job description:\n${(job.description ?? "").replace(/\s+/g, " ").slice(0, 5000)}`,
+    `Job description:\n${(job.description ?? "").replace(/\s+/g, " ").slice(0, 8000)}`,
     must.length ? `Must-have skills: ${must.join(", ")}` : "",
     `\nGRADE THESE REQUIREMENTS (DIRECT / TRANSFERABLE / IMPLICIT / MISSING), put them in "evidence", copying each item text exactly:`,
     [list("evidence.skills", graded.skills), list("evidence.tools", graded.tools), list("evidence.titles (the candidate needs to fit ONE of them; consider equivalent titles and seniority)", graded.titles), list("evidence.responsibilities", graded.responsibilities)].filter(Boolean).join("\n\n") || "(none listed: leave evidence empty)",
     `\nSCORE THESE DIMENSIONS 0-100 (use these exact keys; for dimensions whose requirements are graded above, give your overall impression too):\n${rubricBrief(rubric, base)}`,
-    `\nCANDIDATE (facts read from the card: ${parsed || "none"})\nCandidate text:\n"""\n${redact(facts.text).replace(/\s+/g, " ").slice(0, 6000)}\n"""`,
+    `\nCANDIDATE (facts read from the card: ${parsed || "none"})\nCandidate text:\n"""\n${redact(facts.text).replace(/\s+/g, " ").slice(0, 22_000)}\n"""`,
     `\nReturn JSON: {"candidateName": "<name exactly as in the text>", "recruiter_summary": "<2-3 sentences>", "holistic_recruiter_score": 0-100, "evidence": {"skills": [{"item": "...", "level": "DIRECT|TRANSFERABLE|IMPLICIT|MISSING", "candidate_evidence": "..."}], "tools": [...], "titles": [...], "responsibilities": [...]}, "dimensions": {"<key>": {"score": 0-100 or null, "reason": "...", "evidence": ["exact phrase", ...]}}}`,
   ].filter(Boolean).join("\n");
 }
@@ -245,7 +245,7 @@ const mergeItems = (rules: readonly EvidenceItem[] | undefined, ai: readonly AiI
  * Skills, tools and responsibilities are scored from the 4-level credits; the experience factor combines the rule-read years, the title grade
  * and the model's judgement of domain relevance; every other factor takes the model's 0-100 score.
  */
-function assemble(base: EvaluationResult, rubric: RubricData, j: Judgement, job: ScoringJob): EvaluationResult {
+function assemble(base: EvaluationResult, rubric: RubricData, j: Judgement, job: ScoringJob, rubricShare?: number): EvaluationResult {
   const wanted = itemsToGrade(rubric, job);
   const kindOf = (group: keyof typeof wanted) => (item: string) => wanted[group].find((g) => norm(g.item) === norm(item))?.kind;
   const dims: Record<string, DimensionResult> = {};
@@ -283,7 +283,7 @@ function assemble(base: EvaluationResult, rubric: RubricData, j: Judgement, job:
   const mustCount = wanted.skills.filter((g) => g.kind === "skill").length;
   const hasText = dims.skills?.status !== "missing";
   const info = skills.length ? skillsInfo(skills, mustCount, hasText) : { matchedSkills: base.matchedSkills, missingSkills: base.missingSkills, mustHaveCoverage: base.mustHaveCoverage };
-  return finish(dims, rubric, { ...info, mustCount, holistic: { score: j.holistic, summary: j.summary } });
+  return finish(dims, rubric, { ...info, mustCount, holistic: { score: j.holistic, summary: j.summary }, rubricShare });
 }
 
 const cache = new Map<string, Judged>();
@@ -294,14 +294,14 @@ const cache = new Map<string, Judged>();
  * holistic recruiter score. If no AI is available, or its answer cannot be trusted, the offline rule engine's result is returned instead and
  * labelled as such. Never throws.
  */
-export async function judgeCandidate(job: ScoringJob & { description: string }, rubric: RubricData, facts: CandidateFacts, opts: { ai?: boolean } = {}): Promise<Judged> {
+export async function judgeCandidate(job: ScoringJob & { description: string }, rubric: RubricData, facts: CandidateFacts, opts: { ai?: boolean; basis?: "profile" | "resume" } = {}): Promise<Judged> {
   const base = evaluateCandidate(job, rubric, facts);
   const rules: Judged = { result: base, engine: RULES_ENGINE, summary: "" };
   const llm = getLlmClient();
   if (opts.ai === false || !llm.configured) return { ...rules, aiError: opts.ai === false ? undefined : "No AI key is available (add yours in Settings)." };
   if (llm.isPaused()) return { ...rules, aiError: "AI is paused for a moment after repeated failures." };
 
-  const key = createHash("sha256").update(JSON.stringify(["v3", job.title, job.description?.slice(0, 5000), rubric, facts])).digest("hex");
+  const key = createHash("sha256").update(JSON.stringify(["v4", opts.basis ?? "profile", job.title, job.description?.slice(0, 8000), rubric, facts])).digest("hex");
   const hit = cache.get(key);
   if (hit) return hit;
   try {
@@ -313,7 +313,7 @@ export async function judgeCandidate(job: ScoringJob & { description: string }, 
       judged = readJudgement(r.data, facts, base, rubric, job);
     }
     if (!judged) return { ...rules, aiError: "The AI answer did not match this candidate or could not be read." };
-    const merged = assemble(base, rubric, judged, job);
+    const merged = assemble(base, rubric, judged, job, RUBRIC_SHARE_BY_BASIS[opts.basis ?? "profile"]);
     const out: Judged = { result: merged, engine: aiEngine(model), summary: judged.summary };
     if (cache.size > 500) cache.clear();
     cache.set(key, out);

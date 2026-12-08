@@ -86,7 +86,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
             {(detail?.links ?? []).length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {detail!.links!.map((l) => (
-                  <ProfileLink key={l.url} link={l} matchId={matchId} primary canEdit={canEdit} label={`Open on ${l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "github" ? "GitHub" : l.source}`} onChanged={() => load()} />
+                  <ProfileLink key={l.url} link={l} matchId={matchId} primary canEdit={canEdit} label={`Open on ${l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "shine" ? "Shine" : l.source === "github" ? "GitHub" : l.source}`} onChanged={() => load()} />
                 ))}
               </div>
             )}

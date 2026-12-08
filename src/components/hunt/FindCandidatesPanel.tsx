@@ -38,9 +38,9 @@ const MAPPED = new Set(["boolean", "keywords", "anyKeywords", "excludeKeywords",
 const ago = (iso: string | null) => (iso ? `${Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))}s ago` : "never");
 
 /** Find Candidates on Naukri: connection, filters (apply + verify), independent Sourcing and AI controls, live progress. */
-export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChanged }: { jobId: string; canEdit: boolean; onClose: () => void; onCandidatesChanged: () => void }) {
+export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChanged, initialSite = "naukri" }: { jobId: string; canEdit: boolean; onClose: () => void; onCandidatesChanged: () => void; initialSite?: "naukri" | "shine" }) {
   const [task, setTask] = useState<TaskView | null | undefined>(undefined);
-  const [site, setSite] = useState<"naukri" | "shine">("naukri");
+  const [site, setSite] = useState<"naukri" | "shine">(initialSite);
   const [conn, setConn] = useState<ConnectionView | null>(null);
   const [filters, setFilters] = useState<SearchFilters | null>(null);
   const [limits, setLimits] = useState<TaskView["limits"] | null>(null);
@@ -143,13 +143,14 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
   });
   const checkSession = () => run("check", async () => { if (task) { await hunt.command(task.id, "check_session"); setWaiting("check_session"); } });
 
-  useEffect(() => { if (task?.limits.source) setSite(task.limits.source); }, [task?.limits.source]);
+  useEffect(() => { if (task?.limits.source && task.limits.source !== "naukri") setSite(task.limits.source); }, [task?.limits.source]);
   const connected = conn?.connected === true;
   // The site this run reads. A task keeps the site it was started for; before that the recruiter picks it.
   const siteState = site === "shine" ? conn?.shine ?? "unknown" : conn?.naukri ?? "unknown";
   const siteName = site === "shine" ? "Shine" : "Naukri";
   const naukri = (site === "shine" ? SHINE_TEXT : NAUKRI_TEXT)[siteState] ?? NAUKRI_TEXT.unknown!;
-  const ready = connected && siteState === "signed_in";
+  const oldExt = site === "shine" && connected && !!conn?.version && Number(conn.version.split(".")[0]) * 1000 + Number(conn.version.split(".")[1] ?? 0) < 2008;
+  const ready = connected && siteState === "signed_in" && !oldExt;
   const num = (v: string) => (v.trim() === "" || Number.isNaN(Number(v)) ? null : Number(v));
   const statusOf = (key: string) => task?.filterReport?.[key];
   const configured = new Set(task?.configured ?? []);
@@ -210,7 +211,7 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                   ))}
                 </div>
               </div>
-              <Button variant="primary" disabled={!canEdit || !connected || ["signed_out", "captcha", "expired"].includes(siteState) || task?.sourcingState === "running"} loading={busy === "auto"} onClick={() => void run("auto", async () => {
+              <Button variant="primary" disabled={!canEdit || !connected || oldExt || ["signed_out", "captcha", "expired"].includes(siteState) || task?.sourcingState === "running"} loading={busy === "auto"} onClick={() => void run("auto", async () => {
                 let t = task ?? null;
                 if (!t) { const r = await hunt.newTask(jobId); t = r.task; setTask(t); setFilters(t.filters); setLimits(t.limits); }
                 await hunt.auto(t.id, site);
@@ -219,6 +220,7 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                 <Play className="size-3.5" aria-hidden="true" /> {task?.sourcingState === "running" && task.limits.auto ? "Running automatically" : "Start automatic sourcing"}
               </Button>
             </div>
+            {oldExt && <Notice tone="amber">Your extension is version {conn?.version}. Shine sourcing needs <b>2.8.0 or newer</b>. Remove the old extension in chrome://extensions and load the new folder, then press Start again.</Notice>}
             {!connected ? <p className="text-xs text-amber-700">The extension is not connected.</p> : ["signed_out", "captcha", "expired"].includes(siteState) ? <p className="text-xs text-amber-700">{siteName} is not ready: {naukri.text}</p> : siteState !== "signed_in" ? <p className="text-xs text-zinc-500">No {siteName} tab is open: the extension will open one itself and use your signed-in {siteName} session.</p> : null}
             {task?.limits.auto && task.lastError && <Notice tone="amber">{task.lastError}</Notice>}
           </Card>

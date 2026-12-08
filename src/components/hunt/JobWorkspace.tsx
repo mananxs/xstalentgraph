@@ -1,7 +1,7 @@
 "use client";
 
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
-import { ChevronDown, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
+import { ChevronDown, Copy, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIngestion } from "@/hooks/useIngestion";
@@ -14,6 +14,7 @@ import { SourcingDialog } from "../SourcingDialog";
 import { CandidateCard } from "./CandidateCard";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { CompareDialog, RejectDialog, RetrievalDialog } from "./Dialogs";
+import { DuplicatesDialog } from "./DuplicatesDialog";
 import { ExtensionStrip } from "./ExtensionStrip";
 import { FindCandidatesPanel } from "./FindCandidatesPanel";
 import { RubricEditor } from "./RubricEditor";
@@ -43,6 +44,20 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   const [compare, setCompare] = useState(false);
   const [retrieve, setRetrieve] = useState(false);
   const [panel, setPanel] = useState(false);
+  const [dupOpen, setDupOpen] = useState(false);
+  const [rescoring, setRescoring] = useState<string | null>(null);
+  async function rescoreResumes() {
+    setRescoring("Scoring resumes…");
+    try {
+      for (let guard = 0; guard < 60; guard++) {
+        const r = await hunt.rescoreResumes(jobId);
+        setRescoring(r.total ? `Resumes scored again: ${r.total - r.remaining} of ${r.total}` : "No stored resumes to score");
+        if (r.remaining === 0 || r.rescored === 0) break;
+      }
+      await load();
+    } catch (e) { setError(toMessage(e)); } finally { setTimeout(() => setRescoring(null), 4000); }
+  }
+  const [panelSite, setPanelSite] = useState<"naukri" | "shine">("naukri");
   const [classic, setClassic] = useState(false);
   const [menu, setMenu] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -120,7 +135,8 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   }
   const toggleSelect = (id: string, on: boolean) => setSelected((s) => (on ? (s.includes(id) ? s : [...s, id]) : s.filter((x) => x !== id)));
 
-  const naukriNote = conn ? (conn.connected ? (conn.naukri === "signed_in" ? "extension connected, Naukri signed in" : `extension connected, Naukri ${conn.naukri.replace("_", " ")}`) : conn.state === "never" ? "extension not installed or never connected" : "extension offline") : "checking…";
+  const siteNote = (site: "naukri" | "shine") => { const st = site === "shine" ? conn?.shine : conn?.naukri; const n = site === "shine" ? "Shine" : "Naukri"; return conn ? (conn.connected ? (st === "signed_in" ? `extension connected, ${n} signed in` : `extension connected, ${n} ${(st ?? "unknown").replace("_", " ")}`) : conn.state === "never" ? "extension not installed or never connected" : "extension offline") : "checking…"; };
+  const naukriNote = siteNote("naukri");
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-6 sm:px-6 lg:px-8">
@@ -130,14 +146,16 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
         actions={
           <>
             <Button onClick={() => setEditJd(true)} disabled={!canEdit || !job}><Pencil className="size-3.5" aria-hidden="true" /> Edit JD</Button>
+            <Button onClick={() => setDupOpen(true)} disabled={!job}><Copy className="size-3.5" aria-hidden="true" /> Duplicates</Button>
+            <Button onClick={() => void rescoreResumes()} disabled={!canEdit || !job || rescoring !== null} title="Score the stored resumes again with the current scoring engine"><FileSearch className="size-3.5" aria-hidden="true" /> {rescoring ?? "Re-score resumes"}</Button>
             <Link href={`/pipeline?job=${jobId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium hover:bg-zinc-50"><Kanban className="size-3.5" aria-hidden="true" /> Pipeline</Link>
             <Link href={`/resume-match?job=${jobId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium hover:bg-zinc-50"><FileSearch className="size-3.5" aria-hidden="true" /> Resume Match</Link>
             <div className="relative">
               <Button variant="primary" onClick={() => setMenu((m) => !m)} disabled={!canEdit} aria-haspopup="menu" aria-expanded={menu}><Radar className="size-3.5" aria-hidden="true" /> Find Candidates <ChevronDown className="size-3.5" aria-hidden="true" /></Button>
               {menu && (
                 <div role="menu" className="absolute right-0 z-30 mt-1 w-72 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg">
-                  {enabled.includes("naukri") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Naukri (your Resdex session)</span><span className="text-xs text-zinc-500">{naukriNote}</span></button>}
-                  {enabled.includes("shine") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Shine (your Recruiter session)</span><span className="text-xs text-zinc-500">Reads the results of your signed-in Shine Recruiter search</span></button>}
+                  {enabled.includes("naukri") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanelSite("naukri"); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Naukri (your Resdex session)</span><span className="text-xs text-zinc-500">{naukriNote}</span></button>}
+                  {enabled.includes("shine") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setPanelSite("shine"); setPanel(true); }}><span className="text-sm font-medium text-zinc-950">Shine (your Recruiter session)</span><span className="text-xs text-zinc-500">{siteNote("shine")}</span></button>}
                   {enabled.some((s) => s !== "naukri" && s !== "shine") && <button role="menuitem" className="flex w-full flex-col rounded-lg px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(false); setClassic(true); }}><span className="text-sm font-medium text-zinc-950">{enabled.filter((s) => s !== "naukri" && s !== "shine").map((s) => SOURCE_LABEL[s]).join(" / ")} search</span><span className="text-xs text-zinc-500">Searches public profiles from this platform</span></button>}
                   {enabled.length === 0 && <p className="px-3 py-2 text-xs text-zinc-500">Turn on at least one sourcing platform below.</p>}
                 </div>
@@ -146,7 +164,8 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
           </>
         }
       />
-      <ExtensionStrip jobId={jobId} conn={conn} canEdit={canEdit} captured={rows.filter((r) => r.sources.includes("naukri")).length} />
+      {(enabled.includes("naukri") || !enabled.includes("shine")) && <ExtensionStrip jobId={jobId} conn={conn} canEdit={canEdit} captured={rows.filter((r) => r.sources.includes("naukri")).length} site="naukri" />}
+      {enabled.includes("shine") && <ExtensionStrip jobId={jobId} conn={conn} canEdit={canEdit} captured={rows.filter((r) => r.sources.includes("shine")).length} site="shine" />}
 
       {/* description */}
       {job && (
@@ -165,7 +184,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
                 </label>
               );
             })}
-            <span className="text-xs text-zinc-500">{naukriNote}</span>
+            <span className="text-xs text-zinc-500">{enabled.includes("shine") && !enabled.includes("naukri") ? siteNote("shine") : naukriNote}</span>
           </div>
         </Card>
       )}
@@ -238,7 +257,8 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
         </>
       )}
 
-      {panel && <FindCandidatesPanel jobId={jobId} canEdit={canEdit} onClose={() => setPanel(false)} onCandidatesChanged={() => void load()} />}
+      {dupOpen && <DuplicatesDialog jobId={jobId} canEdit={canEdit} onClose={() => setDupOpen(false)} onChanged={() => void load()} />}
+      {panel && <FindCandidatesPanel jobId={jobId} canEdit={canEdit} initialSite={panelSite} onClose={() => setPanel(false)} onCandidatesChanged={() => void load()} />}
       {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} />}
       <RejectDialog row={reject} onClose={() => setReject(null)} onConfirm={async (reason) => { if (reject) await setStageOf(reject, "rejected", reason); }} />
       <CompareDialog open={compare} jobId={jobId} ids={selected} onClose={() => setCompare(false)} />

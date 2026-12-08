@@ -148,7 +148,14 @@ export interface ProfileLinkReply {
   command?: { status: string; result: { error?: string; status?: string } | null } | null;
 }
 
+export interface DupMember { id: string; name: string; headline: string | null; company: string | null; experienceYears: number | null; location: string | null; sources: string[]; email: string | null; score: number | null; stage: string | null; createdAt: string }
+export interface DupGroup { confidence: "high" | "possible"; reasons: string[]; members: DupMember[] }
+
 export const hunt = {
+  rescoreResumes: (jobId: string) => send<{ rescored: number; remaining: number; total: number }>("POST", `/api/jobs/${jobId}/rescore-resumes`, {}),
+  duplicates: (jobId: string) => request<{ groups: DupGroup[] }>(`/api/jobs/${jobId}/duplicates`),
+  mergeDuplicates: (jobId: string, keepId: string, dropIds: string[]) => send<{ merged: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "merge", keepId, dropIds }),
+  fixNames: (jobId: string) => send<{ fixed: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "fix_names" }),
   connection: () => request<ConnectionView>("/api/hunt/connection"),
   candidates: (jobId: string, q: { source?: string; stage?: string; tier?: string; q?: string; sort?: string; limit?: number } = {}) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));

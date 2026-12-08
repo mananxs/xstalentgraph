@@ -115,7 +115,7 @@ export async function scoreResume(p: { job: JobDetails; rubric: ActiveRubric; ca
   if (text.length < 200) return null;
   const row = await prisma.candidate.findUnique({ where: { id: p.candidateId }, select: { name: true, headline: true, skills: true, experienceYears: true, ctc: true, noticePeriod: true, location: true, bio: true, profileText: true, resumeText: true } });
   if (!row) return null;
-  const judged = await judgeCandidate({ ...scoringJob(p.job), description: p.job.description }, p.rubric.data, factsForResume(row, text), { ai: p.ai });
+  const judged = await judgeCandidate({ ...scoringJob(p.job), description: p.job.description }, p.rubric.data, factsForResume(row, text), { ai: p.ai, basis: "resume" });
   const result = judged.result;
   const evaluation = await prisma.candidateEvaluation.create({
     data: {

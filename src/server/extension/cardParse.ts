@@ -41,6 +41,8 @@ function guessName(all: string[]): string {
   for (const line of all.slice(0, 8)) {
     if (line.length < 3 || line.length > 60 || UI_WORDS.test(line)) continue;
     if (/\d/.test(line) || /[₹|@]/.test(line)) continue;
+    // Banner / badge text of the site is never a person ("AI found", "Strong match", "Recommended", "Resume attached" ...).
+    if (/\b(found|match(?:ed|es)?|score|recommended|resume|profile|verified|available|shortlist\w*|viewed|download\w*|premium|sponsored|new)\b/i.test(line)) continue;
     if (!/^[A-Za-z][A-Za-z .'-]+$/.test(line)) continue;
     if (line.split(" ").length > 5) continue;
     return line.replace(/\s+(a|b|c)$/i, "").trim();

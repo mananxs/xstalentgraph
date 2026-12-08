@@ -32,6 +32,10 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
     const conn = await connectionView(recruiter.id);
     if (!conn.connected) throw new ApiError(409, conn.state === "never" ? "No extension has connected yet. Install it and log in with this account." : "The extension is not connected right now. Open Chrome with the extension and try again.");
     // No Resdex tab open (or not looked at yet) is fine: the extension opens Resdex itself and checks the session. Only a KNOWN problem stops the start.
+    if (source === "shine" && conn.version) {
+      const [maj = 0, min = 0] = conn.version.split(".").map(Number);
+      if (maj * 1000 + min < 2008) throw new ApiError(409, `Your extension is version ${conn.version}. Shine sourcing needs 2.8.0 or newer: remove the old extension in chrome://extensions, load the new folder, then start again.`);
+    }
     const siteState = source === "shine" ? conn.shine : conn.naukri;
     if (["signed_out", "captcha", "expired"].includes(siteState)) throw new ApiError(409, `${site} is not ready (${siteState.replace("_", " ")}). Sign in to ${source === "shine" ? "Shine Recruiter" : "Resdex"}${source === "shine" ? "" : " or solve the security check yourself"} (on any ${site} tab), then start again.`);
     if (task.sourcingState === "running") throw new ApiError(409, "Sourcing is already running.");

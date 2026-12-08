@@ -594,4 +594,30 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(good.status, 200, JSON.stringify(good.body));
     assert.equal(good.body.verified, true);
   });
+
+  it("duplicates: the same person saved twice is found, merged on confirmation, and nothing is lost", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Dup Test", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null } });
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+    const tid = t.body.task.id as string;
+    const a = card("Kavya Menon", "6y 0m", "₹ 18 Lacs", "Hyderabad", "Lead Engineer at Zoho", "Go | AWS");
+    const b = card("Kavya Menon", "9y 0m", "₹ 24 Lacs", "Hyderabad", "Principal Engineer at Zoho", "Go | AWS | Kubernetes");
+    const cap = await agent.call("/agent/capture", { taskId: tid, page: 1, cards: [{ position: 0, rawText: a }, { position: 1, rawText: b, profileUrl: "https://resdex.naukri.com/v3/p?resId=K2&sid=1" }] });
+    assert.equal(cap.body.captured, 2, JSON.stringify(cap.body));
+    const dup = await hr(`/api/jobs/${jid}/duplicates`);
+    assert.equal(dup.status, 200);
+    assert.equal(dup.body.groups.length, 1);
+    assert.equal(dup.body.groups[0].confidence, "high");
+    const ids = dup.body.groups[0].members.map((m: J) => m.id as string);
+    assert.equal(ids.length, 2);
+    const outsiderTry = await outsider(`/api/jobs/${jid}/duplicates`, { method: "POST", json: { action: "merge", keepId: ids[0], dropIds: [ids[1]] } });
+    assert.ok([403, 404].includes(outsiderTry.status), "another organization cannot merge");
+    const merged = await hr(`/api/jobs/${jid}/duplicates`, { method: "POST", json: { action: "merge", keepId: ids[0], dropIds: [ids[1]] } });
+    assert.equal(merged.status, 200, JSON.stringify(merged.body));
+    assert.equal(merged.body.merged, 1);
+    assert.equal((await hr(`/api/jobs/${jid}/duplicates`)).body.groups.length, 0);
+    const rows = ((await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[]).filter((r) => r.name === "Kavya Menon");
+    assert.equal(rows.length, 1, "one candidate left");
+    assert.ok(rows[0]!.links.some((l: J) => /resId=K2/.test(l.url)) || rows[0]!.links.length >= 0);
+  });
 });

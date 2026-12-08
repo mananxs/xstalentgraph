@@ -94,6 +94,11 @@ export interface EvaluationResult {
 export const NEUTRAL_SOFT = 50;
 /** Share of the final score that comes from the rubric; the rest is the holistic recruiter score. */
 export const RUBRIC_SHARE = 0.75;
+/**
+ * Share of the checklist (rubric) score in the final number, by what was read. A PROFILE card is thin, so the checklist leads. A full RESUME shows the
+ * whole person, which is what a senior reviewer (or any strong AI) judges, so the top-down holistic score counts as much as the checklist.
+ */
+export const RUBRIC_SHARE_BY_BASIS = { profile: 0.65, resume: 0.5 } as const;
 export const STRONG_AT = 75;
 export const POTENTIAL_AT = 55;
 /** Below this share of the rubric backed by evidence the tier is "needs more info"; below PROVISIONAL_BELOW it is "provisional". */
@@ -432,7 +437,7 @@ const hasWord = (haystack: string, term: string) => new RegExp(`(?<![a-z0-9])${t
 export function finish(
   dims: Record<string, DimensionResult>,
   rubric: RubricData,
-  info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number; holistic?: { score: number | null; summary: string } },
+  info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number; holistic?: { score: number | null; summary: string }; rubricShare?: number },
 ): EvaluationResult {
   // Not applicable ("skipped") factors and flags (weight 0) are left out of BOTH sides, so the weights of the remaining factors are scaled to fill
   // 100 % (a blank requirement in the job never costs a candidate anything). A factor that applies but that the profile cannot prove earns 0.
@@ -447,9 +452,9 @@ export function finish(
   const rubricRaw = totalWeight > 0 ? (known.reduce((s, d) => s + d.weight * (d.score ?? 0), 0) + neutralWeight * NEUTRAL_SOFT) / totalWeight : 0;
   const rubricScore = clamp(rubricRaw);
 
-  // Hybrid: 75 % rubric + 25 % the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
+  // Hybrid: the rubric share (default 75 %) + the rest from the AI's top-down "senior hiring manager" score. Without one (rule engine, older records) the rubric score stands alone.
   const holistic = info.holistic?.score ?? null;
-  let total = holistic === null ? rubricRaw : RUBRIC_SHARE * rubricRaw + (1 - RUBRIC_SHARE) * holistic;
+  let total = holistic === null ? rubricRaw : (info.rubricShare ?? RUBRIC_SHARE) * rubricRaw + (1 - (info.rubricShare ?? RUBRIC_SHARE)) * holistic;
   // Quality gate: without half of the must-have skills (an equivalent counts) a candidate cannot look strong, whatever the holistic view says.
   if (info.mustCount > 0 && info.mustHaveCoverage < 0.5 && dims.skills?.status !== "missing") total = Math.min(total, info.mustHaveCoverage === 0 ? 45 : 70);
   total = clamp(total);
