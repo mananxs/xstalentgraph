@@ -31,6 +31,8 @@ export interface JobDetailDto {
   seniority: string | null;
   workMode: string | null;
   employmentType: string | null;
+  clientName?: string | null;
+  domain?: string | null;
   source: string;
   sourceFileName: string | null;
   createdAt: string;

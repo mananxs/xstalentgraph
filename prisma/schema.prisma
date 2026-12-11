@@ -88,6 +88,7 @@ model Recruiter {
   extensionConns   ExtensionConnection[]
   aiCredentials    AiCredential[]
   pairingCodes     PairingCode[]
+  notifications    Notification[]
 
   @@index([organizationId])
   @@index([createdAt])
@@ -136,6 +137,9 @@ model JobDescription {
   seniority       String?
   workMode        String?
   employmentType  String?
+  /// The client this requirement is for, and the domain of the requirement (shown on every candidate card of the job).
+  clientName      String?
+  domain          String?
   /// manual | pasted | uploaded
   source          String                       @default("manual")
   sourceFileName  String?
@@ -208,6 +212,9 @@ model Candidate {
   name             String?
   avatarUrl        String?
   profileUrl       String
+  /// The internal database: set when the candidate cleared the L1 round (moved to L2 or later) for some job.
+  internalDbAt     DateTime?                    @db.Timestamptz(3)
+  internalDbJobId  String?                      @db.Uuid
   bio              String?                      @db.Text
   location         String?
   githubCreatedAt  DateTime?                    @db.Timestamptz(3)
@@ -292,7 +299,7 @@ model MatchScore {
   shortlisted        Boolean     @default(false)
   /// One-line fit reasoning (Naukri extension: the analysis headline shown on the card).
   note               String?     @db.Text
-  /// ATS pipeline stage: new, sourced, screening, shortlisted, contacted, interview_scheduled, interviewed, assessment, offer, hired, rejected.
+  /// ATS pipeline stage: new, sourced, shortlisted, screening, shared_with_client, l1, l2, client_round, offer, hired, rejected. (Older rows used contacted / interview_scheduled / interviewed / assessment: remapped by migration 20261211000000.)
   stage              String      @default("new")
   stageChangedAt     DateTime    @default(now()) @db.Timestamptz(3)
   rejectionReason    String?     @db.Text
@@ -607,6 +614,27 @@ model Reminder {
 
   @@index([matchId, dueAt])
   @@map("reminders")
+}
+
+/// What the platform tells an HR: sourcing / analysis finished, a reminder to update a candidate's status. Shown as pop-ups and in the bell.
+model Notification {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String    @db.Uuid
+  recruiterId    String    @db.Uuid
+  /// sourcing_done | sourcing_stopped | sourcing_failed | analysis_done | batch_done | batch_failed | status_reminder | internal_db
+  kind           String
+  title          String
+  body           String?
+  href           String?
+  /// ok | info | warn | error: the colour of the pop-up.
+  tone           String    @default("info")
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  readAt         DateTime? @db.Timestamptz(3)
+
+  recruiter Recruiter @relation(fields: [recruiterId], references: [id], onDelete: Cascade)
+
+  @@index([recruiterId, createdAt(sort: Desc)])
+  @@map("notifications")
 }
 
 /// One browser running the extension, signed in as one recruiter. Heartbeats keep lastSeenAt fresh.

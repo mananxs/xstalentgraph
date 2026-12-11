@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ matchId: string }> };
 
 async function loadMatch(id: string, viewer: Viewer) {
-  const match = await prisma.matchScore.findFirst({ where: { id, job: jobScope(viewer) }, include: { candidate: { select: { id: true, name: true, headline: true, primarySource: true, sources: true, profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 } } }, job: { select: { id: true, title: true } } } });
+  const match = await prisma.matchScore.findFirst({ where: { id, job: jobScope(viewer) }, include: { candidate: { select: { id: true, name: true, headline: true, primarySource: true, sources: true, profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 } } }, job: { select: { id: true, title: true, clientName: true, domain: true, createdBy: { select: { name: true } } } } } });
   if (!match) throw new ApiError(404, "Candidate not found.");
   return match;
 }
@@ -35,6 +35,7 @@ export async function GET(_r: Request, context: Ctx): Promise<Response> {
     return NextResponse.json({
       match: { id: match.id, stage: match.stage, rejectionReason: match.rejectionReason, shortlisted: match.shortlisted, aiScore: match.score, resumeScore: match.resumeScore, resumeTier: match.resumeTier, overrideScore: match.overrideScore, overrideTier: match.overrideTier, overrideReason: match.overrideReason, overrideAt: match.overrideAt, job: match.job, candidate: match.candidate },
       links: profileLinks(match.candidate),
+      requirement: { jobTitle: match.job.title, hrName: match.job.createdBy.name, clientName: match.job.clientName, domain: match.job.domain },
       evaluation, resumeEvaluation, history, notes, interviews, reminders, events,
     });
   });
@@ -69,7 +70,7 @@ export async function PATCH(request: Request, context: Ctx): Promise<Response> {
         }
       }
       case "shortlist": {
-        const to = input.value ? "shortlisted" : isShortlistedStage(match.stage) ? "screening" : match.stage;
+        const to = input.value ? "shortlisted" : isShortlistedStage(match.stage) ? "sourced" : match.stage;
         return NextResponse.json({ ok: true, ...(await moveStage({ organizationId: recruiter.organizationId, matchId: match.id, to, actorId: recruiter.id })) });
       }
       case "override": {
@@ -91,7 +92,8 @@ export async function PATCH(request: Request, context: Ctx): Promise<Response> {
       case "interview": {
         const row = await prisma.interview.create({ data: { matchId: match.id, scheduledAt: new Date(input.scheduledAt), mode: input.mode, interviewers: input.interviewers ?? null, outcome: input.outcome ?? null, notes: input.notes ?? null, createdById: recruiter.id } });
         await recordEvent({ ...base, kind: "interview", data: { interviewId: row.id, at: input.scheduledAt } });
-        if (["new", "sourced", "screening", "shortlisted", "contacted"].includes(match.stage)) await moveStage({ organizationId: recruiter.organizationId, matchId: match.id, to: "interview_scheduled", actorId: recruiter.id });
+        // Scheduling an interview means the candidate is at L1 (unless they are already further along).
+        if (["new", "sourced", "shortlisted", "screening", "shared_with_client"].includes(match.stage)) await moveStage({ organizationId: recruiter.organizationId, matchId: match.id, to: "l1", actorId: recruiter.id });
         return NextResponse.json({ ok: true, interview: row }, { status: 201 });
       }
       case "reminder": {

@@ -10,6 +10,7 @@ import { findJobInOrganization, type JobDetails } from "@/server/repositories/jo
 import { taskWhere, type Viewer } from "@/server/access";
 import { personKey } from "@/server/naukri/schema";
 import { factsFromParsed } from "./facts";
+import { notifyAnalysis } from "./taskNotify";
 import { configuredFilters, filtersFromPlan, filtersSchema, limitsSchema, toSearchFill, type SearchFilters, type TaskLimits } from "./filters";
 import { ensureRubric, evaluateAndStore, recordEvent, refreshSeenLink, resolveCandidate } from "./store";
 
@@ -330,6 +331,8 @@ export async function processAnalysisBatch(taskId: string, scope: Scope, opts: {
   const remaining = await prisma.capturedCandidate.count({ where: { taskId, aiStatus: "pending", attempts: { lt: 3 } } });
   const failedTotal = await prisma.capturedCandidate.count({ where: { taskId, aiStatus: "failed" } });
   const analyzedTotal = await prisma.capturedCandidate.count({ where: { taskId, aiStatus: "done" } });
-  await prisma.sourcingTask.update({ where: { id: taskId }, data: { analyzedCount: analyzedTotal, failedCount: failedTotal, ...(remaining === 0 && task.aiState === "running" ? { aiState: "completed" } : {}) } });
+  const finishedNow = remaining === 0 && task.aiState === "running";
+  await prisma.sourcingTask.update({ where: { id: taskId }, data: { analyzedCount: analyzedTotal, failedCount: failedTotal, ...(finishedNow ? { aiState: "completed" } : {}) } });
+  if (finishedNow && analyzedTotal > 0) await notifyAnalysis(taskId);
   return { processed, failed, ruleFallbacks, remaining, state: (remaining === 0 && task.aiState === "running" ? "completed" : task.aiState) as RunState };
 }

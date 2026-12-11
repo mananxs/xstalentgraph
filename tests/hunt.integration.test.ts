@@ -194,19 +194,31 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.deepEqual(found[0].sources, ["naukri"]);
   });
 
-  it("stages: eleven stages, rejection needs a reason, every move is audited", async () => {
+  it("stages: the new status list, rejection needs a reason, every move is audited", async () => {
     matches = (await hr(`/api/jobs/${jobId}/candidates`)).body.rows;
     const m = matches.find((r) => r.name === "Santhosh Kumar")!;
     assert.equal((await hr(`/api/matches/${m.matchId}`, { method: "PATCH", json: { action: "stage", to: "bogus" } })).status, 400);
     assert.equal((await hr(`/api/matches/${m.matchId}`, { method: "PATCH", json: { action: "stage", to: "rejected" } })).status, 400, "rejection without reason");
-    for (const to of ["screening", "shortlisted", "contacted", "interview_scheduled", "interviewed", "assessment", "offer", "hired"]) {
+    assert.equal((await hr(`/api/matches/${m.matchId}`, { method: "PATCH", json: { action: "stage", to: "contacted" } })).status, 400, "an old status can no longer be chosen");
+    await hr(`/api/matches/${m.matchId}`, { method: "PATCH", json: { action: "stage", to: "sourced" } }); // a known starting point
+    for (const to of ["shortlisted", "screening", "shared_with_client", "l1", "l2", "client_round", "offer", "hired"]) {
       const r = await hr(`/api/matches/${m.matchId}`, { method: "PATCH", json: { action: "stage", to } });
       assert.equal(r.status, 200, `${to}: ${JSON.stringify(r.body)}`);
+      if (to === "shortlisted") assert.equal(r.body.notification?.kind, "status_reminder", "shortlisting returns a reminder to keep the status up to date");
+      if (to === "l1") assert.ok(!r.body.addedToDatabase, "L1 itself is not yet cleared");
+      if (to === "l2") assert.equal(r.body.addedToDatabase, true, "moving on from L1 puts the candidate in the internal database");
     }
+    const pool = await hr("/api/talent-pool?internal=1");
+    assert.ok((pool.body.candidates as J[]).some((c) => c.name === "Santhosh Kumar" && c.internalDbAt), "cleared L1 = in the internal database");
+    const bell = await hr("/api/notifications");
+    assert.ok((bell.body.notifications as J[]).some((n) => n.kind === "status_reminder") && (bell.body.notifications as J[]).some((n) => n.kind === "internal_db"), "both are in the bell");
+    assert.ok(bell.body.unread >= 2);
+    assert.ok((await hr("/api/notifications", { method: "POST", json: { all: true } })).body.unread === 0, "mark all read");
     const v = matches.find((r) => r.name === "Vibhuti Goel")!;
     assert.equal((await hr(`/api/matches/${v.matchId}`, { method: "PATCH", json: { action: "stage", to: "rejected", reason: "Sales profile, not engineering" } })).status, 200);
     const detail = await hr(`/api/matches/${m.matchId}`);
     assert.ok(detail.body.events.filter((e: J) => e.kind === "stage").length >= 8);
+    assert.ok(detail.body.requirement && "clientName" in detail.body.requirement && "hrName" in detail.body.requirement, "the drawer knows the HR, client and domain");
     assert.equal(detail.body.match.stage, "hired");
     assert.equal((await hr(`/api/matches/${v.matchId}`)).body.match.rejectionReason, "Sales profile, not engineering");
   });
@@ -223,7 +235,7 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(row.aiScore, p.aiScore, "the AI score is preserved");
     assert.equal(row.overridden, true);
     const d = await hr(`/api/matches/${p.matchId}`);
-    assert.equal(d.body.match.stage, "interview_scheduled");
+    assert.equal(d.body.match.stage, "l1", "scheduling an interview puts the candidate at L1");
     assert.equal(d.body.notes.length, 1);
     assert.ok(d.body.events.some((e: J) => e.kind === "override" && e.data.reason === "Referred by the CTO"));
   });
@@ -634,5 +646,28 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     ] });
     assert.equal(cap.body.captured, 2, JSON.stringify(cap.body));
     assert.equal(cap.body.outOfBudget, 1);
+  });
+
+  it("cards carry the HR, client and domain of the requirement; finishing sourcing notifies the HR on every page", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Client Role", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null, clientName: "Acme Corp", domain: "BFSI" } });
+    assert.equal(job.status, 201, JSON.stringify(job.body));
+    assert.equal(job.body.job.clientName, "Acme Corp");
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+    const tid = t.body.task.id as string;
+    await agent.call("/agent/capture", { taskId: tid, page: 1, cards: [{ position: 0, rawText: card("Lata Iyer", "6y 0m", "₹ 14 Lacs", "Hyderabad", "SRE at Zoho", "Go | AWS") }] });
+    const row = ((await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[]).find((r) => r.name === "Lata Iyer")!;
+    assert.deepEqual([row.clientName, row.domain, typeof row.hrName], ["Acme Corp", "BFSI", "string"]);
+    assert.equal(row.jobTitle, "Client Role");
+    const before = ((await hr("/api/notifications")).body.notifications as J[]).length;
+    await agent.call("/agent/events", { taskId: tid, events: [{ kind: "info", message: "done" }], state: "completed" });
+    const after = (await hr("/api/notifications")).body.notifications as J[];
+    assert.ok(after.length > before);
+    const n = after.find((x) => x.kind === "sourcing_done" && /Client Role/.test(x.title))!;
+    assert.ok(n, "sourcing finished is announced");
+    assert.equal(n.href, `/jobs/${jid}`);
+    assert.equal(n.read, false);
+    // another HR never sees it
+    assert.ok(!((await hr2("/api/notifications")).body.notifications as J[]).some((x) => x.id === n.id));
   });
 });

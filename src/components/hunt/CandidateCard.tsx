@@ -2,6 +2,7 @@
 
 import { DualScores } from "./DualScores";
 import { ProfileLink } from "./ProfileLink";
+import { Requirement } from "./Requirement";
 import { motion } from "framer-motion";
 import { Bookmark, BookmarkCheck, Briefcase, ChevronDown, Clock, ExternalLink, FileText, GitCompareArrows, MapPin, StickyNote, UserRound, Wallet, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -76,6 +77,8 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
               </span>
             )}
           </p>
+          <div className="mt-1"><Requirement hrName={row.hrName} clientName={row.clientName} domain={row.domain} /></div>
+          {row.internalDbAt && <p className="mt-1"><Badge tone="green" title="Cleared L1: kept in the internal database">In internal database</Badge></p>}
         </div>
         <div className="flex shrink-0 flex-col items-center gap-1">
           <DualScores profile={row.score} resume={row.resumeScore} size={52} />

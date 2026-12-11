@@ -104,7 +104,7 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
       orderBy: query.sort === "resume" ? [{ resumeScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }] : query.sort === "score" || !query.sort ? [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
       take: Math.min(query.limit ?? 100, 300),
       skip: query.offset ?? 0,
-      include: { candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
+      include: { job: { select: { title: true, clientName: true, domain: true, createdBy: { select: { name: true } } } }, candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, internalDbAt: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
     }),
   ]);
   const evalIds = rows.map((r) => r.latestEvaluationId).filter((id): id is string => Boolean(id));
@@ -116,6 +116,11 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
     return {
       matchId: m.id,
       candidateId: m.candidateId,
+      jobTitle: m.job.title,
+      hrName: m.job.createdBy.name,
+      clientName: m.job.clientName,
+      domain: m.job.domain,
+      internalDbAt: m.candidate.internalDbAt?.toISOString() ?? null,
       name: m.candidate.name ?? m.candidate.login,
       headline: m.candidate.headline,
       experienceYears: m.candidate.experienceYears,
@@ -157,7 +162,7 @@ export async function dashboardMetrics(viewer: Viewer) {
   const [totalCandidates, shortlisted, pending, strong] = await Promise.all([
     prisma.matchScore.groupBy({ by: ["candidateId"], where: jobWhere }).then((g) => g.length),
     prisma.matchScore.count({ where: { ...jobWhere, stage: { in: [...SHORTLIST_STAGES] } } }),
-    prisma.matchScore.count({ where: { ...jobWhere, stage: { in: ["new", "sourced", "screening"] } } }),
+    prisma.matchScore.count({ where: { ...jobWhere, stage: { in: ["new", "sourced"] } } }),
     prisma.matchScore.count({ where: { ...jobWhere, OR: [{ overrideTier: "strong" }, { overrideTier: null, tier: "strong" }] } }),
   ]);
   return { totalCandidates, shortlisted, pendingReview: pending, strongMatches: strong };
@@ -217,14 +222,14 @@ export async function analytics(q: AnalyticsQuery) {
   const conversion = sources.map((source) => {
     const mine = matches.filter((m) => m.candidate.primarySource === source);
     const atLeast = (stage: string) => mine.filter((m) => (reached.get(m.id) ?? 0) >= rank(stage)).length;
-    return { source, sourced: mine.length, shortlisted: atLeast("shortlisted"), interviewed: atLeast("interviewed"), offer: atLeast("offer"), hired: atLeast("hired"), shortlistRate: mine.length ? Math.round((atLeast("shortlisted") / mine.length) * 100) : 0, hireRate: mine.length ? Math.round((atLeast("hired") / mine.length) * 100) : 0 };
+    return { source, sourced: mine.length, shortlisted: atLeast("shortlisted"), interviewed: atLeast("l1"), offer: atLeast("offer"), hired: atLeast("hired"), shortlistRate: mine.length ? Math.round((atLeast("shortlisted") / mine.length) * 100) : 0, hireRate: mine.length ? Math.round((atLeast("hired") / mine.length) * 100) : 0 };
   });
 
   return {
     totalSourced: matches.length,
     byPlatform,
     shortlisted: matches.filter((m) => (SHORTLIST_STAGES as readonly string[]).includes(m.stage)).length,
-    awaitingReview: matches.filter((m) => ["new", "sourced", "screening"].includes(m.stage)).length,
+    awaitingReview: matches.filter((m) => ["new", "sourced"].includes(m.stage)).length,
     stageCounts,
     avgDaysInStage,
     conversion,

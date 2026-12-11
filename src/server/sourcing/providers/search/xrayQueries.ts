@@ -56,8 +56,18 @@ export function coreTitle(title: string): string {
   return clean(title.replace(/\(.*?\)/g, " ").replace(SENIORITY_WORDS, " ")).slice(0, 60);
 }
 
+/** Entry-level roles: interns, trainees, freshers, graduates. Their profiles say "Student", "Intern", "Aspiring ...", a class year, not a job title. */
+const ENTRY_RE = /\b(intern(?:ship)?s?|trainee|fresher|freshers|graduate|entry[- ]level|apprentice|campus)\b/i;
+export const isEntryLevel = (job: Pick<DiscoveryJobInput, "seniority" | "title">): boolean => ENTRY_RE.test(`${job.seniority ?? ""} ${job.title}`);
+/** How entry-level people describe themselves on LinkedIn. */
+const ENTRY_GROUP = '("Intern" OR "Internship" OR "Trainee" OR "Student" OR "Fresher" OR "Aspiring" OR "Graduate")';
+/** A student is never a senior person: these words in a headline rule the profile out. */
+const ENTRY_EXCLUSIONS = '-senior -lead -manager -director -head -principal -architect';
+
 /** Seniority label: the job's own field first, else a word found in the title. */
 export function seniorityOf(job: Pick<DiscoveryJobInput, "seniority" | "title">): string | null {
+  // For an entry-level job the level is searched as a GROUP of words (see buildMicroQueries), not as one label glued to the title.
+  if (isEntryLevel(job)) return null;
   const own = job.seniority ? clean(job.seniority) : "";
   if (own) return own;
   const match = /\b(senior|junior|lead|principal|staff)\b/i.exec(job.title);
@@ -145,6 +155,7 @@ export function buildMicroQueries(job: DiscoveryJobInput, options: MicroQueryOpt
   const titles = titleVariants(job.title).slice(0, MAX_TITLE_VARIANTS);
   const skills = skillsOf(job).slice(0, MAX_SKILLS_PER_QUERY_SET);
   const seniority = seniorityOf(job);
+  const entry = isEntryLevel(job);
 
   if (titles.length === 0 && skills.length === 0) {
     throw new Error("The job needs a title or at least one skill to search LinkedIn.");
@@ -182,8 +193,10 @@ export function buildMicroQueries(job: DiscoveryJobInput, options: MicroQueryOpt
         cell.skill ? quote(cell.skill) : "",
         "skill2" in cell && cell.skill2 ? quote(cell.skill2) : "",
         cell.title ? quote(cell.title) : "",
+        entry ? ENTRY_GROUP : "",
         anyOf(city.aliases),
         EXCLUSIONS,
+        entry ? ENTRY_EXCLUSIONS : "",
       ]
         .filter(Boolean)
         .join(" ");

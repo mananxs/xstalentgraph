@@ -19,6 +19,8 @@ const jobSelect = {
   seniority: true,
   workMode: true,
   employmentType: true,
+  clientName: true,
+  domain: true,
   source: true,
   sourceFileName: true,
   createdAt: true,
@@ -97,6 +99,8 @@ export interface NewJobInput {
   seniority: string | null;
   workMode: string | null;
   employmentType: string | null;
+  clientName?: string | null;
+  domain?: string | null;
   source: "manual" | "pasted" | "uploaded";
   sourceFileName: string | null;
   rawText: string | null;

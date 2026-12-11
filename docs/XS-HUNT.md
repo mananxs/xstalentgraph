@@ -250,3 +250,21 @@ Database: migration `20261208000000_shine_source` adds `extension_connections.sh
 - The search plan now takes the JD's stated salary budget (a bracket such as "12-15 LPA", or a cap such as "up to 15 LPA") as the search's **Current CTC max**, and the JD's notice limit as the notice filter. Before, both were always left empty.
 - The limit is also enforced on the platform when cards arrive: a candidate whose current CTC is stated and is above the maximum (or below a minimum, when one is set) is **not stored** (counted as "outOfBudget"). An unstated CTC is kept. Naukri or Shine ignoring their own filter can therefore no longer bring in people above the budget.
 - The minimum is not set from the JD by default (someone on 9 LPA may well take 12-15); set *Current CTC min* in the filters if you want it.
+
+## LinkedIn searches for entry-level jobs
+Jobs whose title or seniority says intern / internship / trainee / fresher / graduate / entry-level / apprentice / campus are searched the way such people write their profiles: every X-ray query carries `("Intern" OR "Internship" OR "Trainee" OR "Student" OR "Fresher" OR "Aspiring" OR "Graduate")` and excludes `-senior -lead -manager -director -head -principal -architect`; the role words stay without the level word. The side panel's *Open LinkedIn search* and its X-ray list do the same. Jobs for experienced people are searched exactly as before.
+
+## Notifications, statuses, client details and the internal database
+
+**Notifications (whole platform).** The bell in the sidebar and a pop-up in the corner of every page tell the HR when:
+sourcing finishes, pauses or fails (Naukri, Shine, LinkedIn, GitHub, Cutshort), the AI analysis of a run finishes, a candidate is added to the internal database, and when they shortlist someone (a reminder to keep the status up to date). Every open page polls `/api/notifications` (6 s while visible, 15 s in a background tab). When the tab is in the background the HR also gets a **flashing tab title** and, if they allowed it in the bell panel, a **desktop notification**. Notifications are stored per HR (`notifications` table), so nothing is lost if the page was closed; the bell keeps the last 30.
+
+**Shortlist reminder.** Shortlisting a candidate shows "Update status" / "Not now". It is optional: "Update status" opens that candidate's panel on the job page (`/jobs/<id>?candidate=<matchId>`).
+
+**Candidate status list** (dropdown on the card, the panel and the pipeline): Sourced, Shortlisted, Screening round, Profile shared to client, L1, L2, Client round, then Offer, Hired, Rejected. Older statuses (Contacted, Interview Scheduled, Interviewed, Assessment) were moved by the migration to the nearest new one (Contacted -> Screening round; the other three -> L1). Scheduling an interview in the panel moves a candidate to L1.
+
+**Client details.** A job has a *Client name* and a *Domain* (set when the job is created or in Edit JD). Every candidate card, the candidate panel and the pipeline card show **HR (the job's owner), Client and Domain**.
+
+**Internal database.** A candidate who clears L1 (their status moves to L2 or later) is added to the internal database automatically, once (`candidates.internalDbAt`). Talent Pool has an **Internal database** tab for them, and their card carries an "In internal database" badge.
+
+Database: migration `20261211000000_hr_workflow` (idempotent): `job_descriptions.clientName / domain`, `candidates.internalDbAt / internalDbJobId`, the `notifications` table, and the status remap.

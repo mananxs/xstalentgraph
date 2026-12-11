@@ -3,6 +3,7 @@
 import { Download, ExternalLink, FileText, FileWarning, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
+import { Requirement } from "./Requirement";
 import { hunt, STAGES, STAGE_LABEL, type MatchDetail } from "@/lib/hunt";
 import { ProfileLink } from "./ProfileLink";
 import { ResumeDrop } from "./ResumeDrop";
@@ -83,6 +84,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
               {detail?.evaluation && <TierBadge tier={detail.evaluation.tier} />}
               {detail && <Badge tone="indigo">{STAGE_LABEL[detail.match.stage as keyof typeof STAGE_LABEL] ?? detail.match.stage}</Badge>}
             </div>
+            {detail?.requirement && <div className="mt-2"><Requirement hrName={detail.requirement.hrName} clientName={detail.requirement.clientName} domain={detail.requirement.domain} /></div>}
             {(detail?.links ?? []).length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {detail!.links!.map((l) => (
@@ -111,7 +113,7 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
           {detail && tab === "overview" && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2">
-                <label htmlFor="drawer-stage" className="text-sm text-zinc-700">Stage</label>
+                <label htmlFor="drawer-stage" className="text-sm text-zinc-700">Candidate status</label>
                 <select id="drawer-stage" disabled={!canEdit || busy} value={detail.match.stage} onChange={(e) => (e.target.value === "rejected" ? setTab("notes") : void act({ action: "stage", to: e.target.value }))} className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-sm">
                   {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
                 </select>

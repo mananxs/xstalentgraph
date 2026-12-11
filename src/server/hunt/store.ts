@@ -9,7 +9,8 @@ import { factsForResume, factsFromCandidateRow } from "./facts";
 import { findIdentity, normEmail, normPhone, type IdentityProbe, type MatchReason } from "./identity";
 import { defaultRubric, isLegacyRubric, sanitizeRubric, upgradeRubric, type RubricData } from "./rubric";
 import { refsFromUrl } from "@/server/naukri/profileRefs";
-import { isShortlistedStage, isStage, STAGES, type Stage } from "./stages";
+import { notify, type NotificationDto } from "@/server/notifications";
+import { clearedL1, isShortlistedStage, isStage, STAGE_LABEL, STAGES, type Stage } from "./stages";
 
 export const ENGINE = "xs-hunt-standard";
 
@@ -153,18 +154,49 @@ export async function rescoreJob(job: JobDetails, actorId: string | null, limit 
   return { rescored };
 }
 
-/** Moves a match to another stage. Rejection needs a reason. Logs the change; keeps the legacy `shortlisted` flag in step. */
-export async function moveStage(p: { organizationId: string; viewer?: Viewer; matchId: string; to: string; actorId: string; reason?: string | null }): Promise<{ from: string; to: Stage }> {
+/**
+ * Moves a match to another status. Rejection needs a reason. Logs the change; keeps the legacy `shortlisted` flag in step.
+ * Two side effects the HR asked for: a candidate who CLEARS L1 (moves to L2 or later) is added to the internal database, and shortlisting someone
+ * returns a reminder to keep their status up to date (optional: it only links to the status panel).
+ */
+export async function moveStage(p: { organizationId: string; viewer?: Viewer; matchId: string; to: string; actorId: string; reason?: string | null }): Promise<{ from: string; to: Stage; addedToDatabase?: boolean; notification?: NotificationDto | null }> {
   if (!isStage(p.to)) throw new Error(`Unknown stage "${p.to}". Use one of: ${STAGES.join(", ")}`);
   if (p.to === "rejected" && !p.reason?.trim()) throw new Error("A rejection needs a reason.");
-  const match = await prisma.matchScore.findFirst({ where: { id: p.matchId, job: p.viewer ? jobScope(p.viewer) : { organizationId: p.organizationId } }, select: { id: true, stage: true, jobId: true, candidateId: true } });
+  const match = await prisma.matchScore.findFirst({
+    where: { id: p.matchId, job: p.viewer ? jobScope(p.viewer) : { organizationId: p.organizationId } },
+    select: { id: true, stage: true, jobId: true, candidateId: true, candidate: { select: { name: true, internalDbAt: true } }, job: { select: { title: true, clientName: true } } },
+  });
   if (!match) throw new Error("Candidate not found in this organization.");
   if (match.stage === p.to) return { from: match.stage, to: p.to };
+  let addedToDatabase = false;
   await prisma.$transaction(async (tx) => {
     await tx.matchScore.update({ where: { id: match.id }, data: { stage: p.to, stageChangedAt: new Date(), shortlisted: isShortlistedStage(p.to), rejectionReason: p.to === "rejected" ? p.reason!.trim().slice(0, 500) : null } });
     await recordEvent({ organizationId: p.organizationId, jobId: match.jobId, candidateId: match.candidateId, matchId: match.id, kind: "stage", fromStage: match.stage, toStage: p.to, actorId: p.actorId, data: p.reason ? { reason: p.reason.slice(0, 500) } : {} }, tx);
+    // Cleared L1 = the candidate is worth keeping: into the internal database (once; later rounds keep the first entry).
+    if (clearedL1(p.to) && !match.candidate.internalDbAt) {
+      await tx.candidate.update({ where: { id: match.candidateId }, data: { internalDbAt: new Date(), internalDbJobId: match.jobId } });
+      await recordEvent({ organizationId: p.organizationId, jobId: match.jobId, candidateId: match.candidateId, matchId: match.id, kind: "internal_db", actorId: p.actorId, data: { stage: p.to } }, tx);
+      addedToDatabase = true;
+    }
   });
-  return { from: match.stage, to: p.to };
+  const who = match.candidate.name ?? "The candidate";
+  let notification: NotificationDto | null = null;
+  if (p.to === "shortlisted") {
+    notification = await notify({
+      organizationId: p.organizationId, recruiterId: p.actorId, kind: "status_reminder", tone: "info",
+      title: `${who} is shortlisted`,
+      body: `Keep ${who}'s status up to date as the process moves (screening, shared with the client, L1, L2 ...). Only if you want to: it takes a click.`,
+      href: `/jobs/${match.jobId}?candidate=${match.id}`,
+    });
+  } else if (addedToDatabase) {
+    notification = await notify({
+      organizationId: p.organizationId, recruiterId: p.actorId, kind: "internal_db", tone: "ok",
+      title: `${who} was added to the internal database`,
+      body: `They cleared L1 (now ${STAGE_LABEL[p.to]}) for ${match.job.title}${match.job.clientName ? ` (${match.job.clientName})` : ""}.`,
+      href: `/talent-pool`,
+    });
+  }
+  return { from: match.stage, to: p.to, ...(addedToDatabase ? { addedToDatabase } : {}), ...(notification ? { notification } : {}) };
 }
 
 // ------------------------------------------------------------------------------------------------ identity (database)

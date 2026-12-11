@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useJobs } from "@/hooks/useJobs";
 import { useRole } from "@/hooks/useRole";
 import { toMessage } from "@/lib/api";
+import { Requirement } from "./Requirement";
 import { hunt, STAGES, STAGE_LABEL, type CandidateRow } from "@/lib/hunt";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { RejectDialog } from "./Dialogs";
@@ -42,7 +43,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
   }, [jobId]);
   useEffect(() => { void load(); }, [load]);
 
-  const shown = useMemo(() => (pending ? rows.filter((r) => ["new", "sourced", "screening"].includes(r.stage)) : rows), [rows, pending]);
+  const shown = useMemo(() => (pending ? rows.filter((r) => ["new", "sourced"].includes(r.stage)) : rows), [rows, pending]);
   const byStage = useMemo(() => {
     const m = new Map<string, CandidateRow[]>(STAGES.map((s) => [s, []]));
     for (const r of shown) (m.get(r.stage) ?? m.get("new")!).push(r);
@@ -52,7 +53,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
   async function move(row: CandidateRow, to: string, reason?: string) {
     if (row.stage === to) return;
     const before = rows;
-    setRows((rs) => rs.map((r) => (r.matchId === row.matchId ? { ...r, stage: to, shortlisted: ["shortlisted", "contacted", "interview_scheduled", "interviewed", "assessment", "offer", "hired"].includes(to) } : r))); // optimistic
+    setRows((rs) => rs.map((r) => (r.matchId === row.matchId ? { ...r, stage: to, shortlisted: ["shortlisted", "screening", "shared_with_client", "l1", "l2", "client_round", "offer", "hired"].includes(to) } : r))); // optimistic
     try {
       await hunt.act(row.matchId, { action: "stage", to, ...(reason ? { reason } : {}) });
       void load();
@@ -66,7 +67,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
     <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-6 sm:px-6 lg:px-8">
       <PageHeader
         title="Pipeline"
-        subtitle={pending ? "Candidates still waiting for a first decision (New, Sourced, Screening)." : "Drag candidates between the eleven stages. Every move is recorded."}
+        subtitle={pending ? "Candidates still waiting for a first decision (New or Sourced, not shortlisted yet)." : "Drag candidates between the eleven stages. Every move is recorded."}
         actions={
           <>
             <select value={jobId ?? ""} onChange={(e) => setJobId(e.target.value)} aria-label="Job" className="h-9 max-w-64 rounded-lg border border-zinc-200 bg-white px-2 text-sm">
@@ -109,6 +110,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
                         </span>
                         <DualScores profile={r.score} resume={r.resumeScore} size={32} compact />
                       </button>
+                      <div className="mt-1"><Requirement hrName={r.hrName} clientName={r.clientName} domain={r.domain} compact /></div>
                       <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
                       {!canEdit ? null : (
                         <label className="mt-1.5 block"><span className="sr-only">Move {r.name}</span>

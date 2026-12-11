@@ -1,3 +1,6 @@
+## 2.8.3
+- LinkedIn: searches for intern / trainee / fresher / graduate jobs now look for how such people describe themselves ("Intern", "Student", "Fresher", "Aspiring" ...) and rule out senior titles. Before, the word "intern" was dropped from the job title, so the search found experienced people.
+
 ## 2.8.2
 - Shine: keywords now go in through several routes (Enter, the suggestion list, a comma, and as a last resort the form's own field), and a keyword that is not shown as a chip is reported as "attention", never "applied".
 - Shine: after Search the extension compares what Shine says it searched with against your keywords; if none match it stops with a clear message instead of sourcing an unrelated list.

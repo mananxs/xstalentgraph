@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { ThemeToggle } from "./ThemeToggle";
 import { IntegrationsIcons, IntegrationsMini } from "./IntegrationsPanel";
 import { Logo } from "./Logo";
+import { NotificationBell } from "./notifications/NotificationProvider";
 
 interface NavItem {
   href: string;
@@ -56,7 +57,8 @@ export function Sidebar() {
         <Logo />
       </Link>
 
-      <nav aria-label="Main" className="mt-3 flex flex-1 flex-col gap-4 overflow-y-auto px-2">
+      <div className="mt-2"><NotificationBell /></div>
+      <nav aria-label="Main" className="mt-2 flex flex-1 flex-col gap-4 overflow-y-auto px-2">
         {NAV_GROUPS.map((group) => (
           <div key={group.title} className="flex flex-col gap-0.5">
             <p className="section-tag hidden px-2 pb-1 md:block">{group.title}</p>

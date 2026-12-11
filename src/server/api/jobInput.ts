@@ -22,6 +22,9 @@ export const jobDraftSchema = z.object({
   seniority: z.string().trim().max(40).nullable().default(null),
   workMode: z.string().trim().max(40).nullable().default(null),
   employmentType: z.string().trim().max(40).nullable().default(null),
+  /** The client the requirement is for, and its domain. Shown on every candidate card of the job. */
+  clientName: z.string().trim().max(120).nullable().default(null).transform((v) => (v ? v : null)),
+  domain: z.string().trim().max(120).nullable().default(null).transform((v) => (v ? v : null)),
 });
 
 export type JobDraftInput = z.infer<typeof jobDraftSchema>;

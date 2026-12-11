@@ -60,7 +60,7 @@ export function AnalyticsView() {
           <Card className="overflow-x-auto p-4">
             <h2 className="mb-3 text-sm font-semibold text-zinc-950">Source-wise conversion</h2>
             <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="text-xs text-zinc-600"><tr><th className="pb-2">Platform</th><th>Sourced</th><th>Shortlisted</th><th>Interviewed</th><th>Offer</th><th>Hired</th><th>Shortlist rate</th><th>Hire rate</th></tr></thead>
+              <thead className="text-xs text-zinc-600"><tr><th className="pb-2">Platform</th><th>Sourced</th><th>Shortlisted</th><th>Reached L1</th><th>Offer</th><th>Hired</th><th>Shortlist rate</th><th>Hire rate</th></tr></thead>
               <tbody className="tabular-nums">{data.conversion.map((c) => <tr key={c.source} className="border-t border-zinc-100"><td className="py-1.5 font-medium">{SOURCE_LABEL[c.source] ?? c.source}</td><td>{c.sourced}</td><td>{c.shortlisted}</td><td>{c.interviewed}</td><td>{c.offer}</td><td>{c.hired}</td><td>{c.shortlistRate}%</td><td>{c.hireRate}%</td></tr>)}</tbody>
             </table>
           </Card>

@@ -23,7 +23,7 @@ export function DashboardView() {
   const cards = m && [
     { label: "Total Candidates", value: m.totalCandidates, href: "/talent-pool", icon: Users, hint: "Different people across every job and source" },
     { label: "Shortlisted", value: m.shortlisted, href: "/shortlists", icon: Bookmark, hint: "Shortlisted and later stages, up to Hired" },
-    { label: "Pending Review", value: m.pendingReview, href: "/pipeline?pending=1", icon: Clock, hint: "Still New, Sourced or in Screening" },
+    { label: "Pending Review", value: m.pendingReview, href: "/pipeline?pending=1", icon: Clock, hint: "Still New or Sourced: no decision yet" },
     { label: "Strong Matches", value: m.strongMatches, href: "/talent-pool?tier=strong", icon: Star, hint: "Strong Match under their job's rubric" },
   ];
   return (

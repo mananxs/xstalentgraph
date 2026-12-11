@@ -3,6 +3,7 @@
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
 import { ChevronDown, Copy, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useIngestion } from "@/hooks/useIngestion";
 import { useRole } from "@/hooks/useRole";
@@ -45,6 +46,9 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   const [retrieve, setRetrieve] = useState(false);
   const [panel, setPanel] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
+  const router = useRouter();
+  const pathname = usePathname();
+  const wanted = useSearchParams().get("candidate");
   const [rescoring, setRescoring] = useState<string | null>(null);
   async function rescoreResumes() {
     setRescoring("Scoring resumes…");
@@ -113,6 +117,16 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
     for (const s of PLATFORMS) c[s] = rows.filter((r) => r.sources.includes(s)).length;
     return c;
   }, [rows]);
+
+  // A link like /jobs/<id>?candidate=<matchId> (the "update status" reminder) opens that candidate's panel.
+  useEffect(() => {
+    if (!wanted) return;
+    const row = rows.find((r) => r.matchId === wanted);
+    if (row) {
+      setDrawer({ row, tab: "overview" });
+      router.replace(pathname, { scroll: false });
+    }
+  }, [wanted, rows, pathname, router]);
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -280,6 +294,10 @@ function EditJd({ open, job, onClose, onSaved }: { open: boolean; job: JobDetail
         <input className={inputClass} value={d.title} onChange={(e) => setD({ ...d, title: e.target.value })} aria-label="Job title" />
         <textarea className="min-h-40 w-full rounded-lg border border-zinc-200 p-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent/20" value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} aria-label="Job description" />
         <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-xs font-medium text-zinc-700">Client name<input className={`${inputClass} mt-1`} value={d.clientName ?? ""} onChange={(e) => setD({ ...d, clientName: e.target.value })} placeholder="e.g. Acme Corp" aria-label="Client name" /></label>
+          <label className="block text-xs font-medium text-zinc-700">Domain of the requirement<input className={`${inputClass} mt-1`} value={d.domain ?? ""} onChange={(e) => setD({ ...d, domain: e.target.value })} placeholder="e.g. BFSI, Healthcare, Data & AI" aria-label="Domain" /></label>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
           <ChipInput label="Required skills" values={d.requiredSkills} onChange={(v) => setD({ ...d, requiredSkills: v })} />
           <ChipInput label="Preferred skills" values={d.preferredSkills} onChange={(v) => setD({ ...d, preferredSkills: v })} />
           <LocationAutocomplete label="Locations" values={d.locations} onChange={(v) => setD({ ...d, locations: v })} />
@@ -288,7 +306,7 @@ function EditJd({ open, job, onClose, onSaved }: { open: boolean; job: JobDetail
         {error && <Notice>{error}</Notice>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await api.updateJob(job.id, { title: d.title, description: d.description, requiredSkills: d.requiredSkills, preferredSkills: d.preferredSkills, locations: d.locations, experienceYears: d.experienceYears }); onSaved(r.job); } catch (e) { setError(toMessage(e)); } finally { setBusy(false); } }}>Save</Button>
+          <Button variant="primary" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await api.updateJob(job.id, { clientName: d.clientName?.trim() || null, domain: d.domain?.trim() || null, title: d.title, description: d.description, requiredSkills: d.requiredSkills, preferredSkills: d.preferredSkills, locations: d.locations, experienceYears: d.experienceYears }); onSaved(r.job); } catch (e) { setError(toMessage(e)); } finally { setBusy(false); } }}>Save</Button>
         </div>
       </div>
     </Modal>

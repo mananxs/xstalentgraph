@@ -80,6 +80,8 @@ export function toJobDetailDto(job: JobDetails): JobDetailDto {
     seniority: job.seniority,
     workMode: job.workMode,
     employmentType: job.employmentType,
+    clientName: job.clientName ?? null,
+    domain: job.domain ?? null,
     source: job.source,
     sourceFileName: job.sourceFileName,
     createdAt: job.createdAt.toISOString(),

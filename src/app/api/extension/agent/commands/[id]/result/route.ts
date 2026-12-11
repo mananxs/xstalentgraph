@@ -6,6 +6,7 @@ import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { extensionRoute } from "@/server/extension/route";
 import { limitsSchema } from "@/server/hunt/filters";
+import { notifySourcing } from "@/server/hunt/taskNotify";
 import { applyLink, LinkError, markExpired } from "@/server/hunt/profileLink";
 import { controlAi, controlSourcing, taskEvent } from "@/server/hunt/tasks";
 
@@ -65,12 +66,14 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
               .then(() => controlAi(taskId, recruiter, "start").catch(() => null))
               .catch(async (e: unknown) => {
                 await taskEvent(taskId, "error", `Automatic sourcing could not start: ${(e as Error).message}`);
+                await notifySourcing(taskId, "failed", (e as Error).message);
               });
           }
         }
       } else {
         const why = result.error ?? "unknown error";
         await taskEvent(taskId, "error", `Applying filters failed: ${why}`);
+        if (limitsSchema.safeParse(command.task.limits).data?.auto) await notifySourcing(taskId, "failed", why);
         // Login / security check: stop here and tell the recruiter (shown on the job page); nothing is retried behind their back.
         if (limitsSchema.safeParse(command.task.limits).data?.auto) await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: `Automatic sourcing is waiting: ${why}` } });
       }
@@ -83,9 +86,11 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
       if (result.status === "failed") {
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { lastError: result.error ?? "The extension could not run this command.", sourcingState: command.type === "start_sourcing" ? "stopped" : undefined } });
         await taskEvent(taskId, "error", result.error ?? `${command.type} failed`);
+        await notifySourcing(taskId, "failed", result.error);
       } else if (result.state === "completed") {
         await prisma.sourcingTask.update({ where: { id: taskId }, data: { sourcingState: "completed", completedAt: new Date() } });
         await taskEvent(taskId, "completed", "Sourcing finished");
+        await notifySourcing(taskId, "done");
       }
     } else if (command.type === "resolve_profile") {
       const p = command.payload as { candidateId?: string };

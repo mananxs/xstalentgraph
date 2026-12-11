@@ -4,6 +4,7 @@ import { ApiError } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { extensionRoute } from "@/server/extension/route";
+import { notifySourcing } from "@/server/hunt/taskNotify";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +34,10 @@ export async function POST(request: Request): Promise<Response> {
       if (why && !input.error) data.lastError = why.message;
     }
     if (Object.keys(data).length) await prisma.sourcingTask.update({ where: { id: task.id }, data });
+    // The HR is told on every page of the platform, not only in the task's activity log.
+    if (input.state === "completed") await notifySourcing(task.id, "done");
+    else if (input.state === "paused") await notifySourcing(task.id, "paused", input.events.find((e) => e.kind === "session")?.message ?? input.error);
+    else if (input.state === "stopped" && input.error) await notifySourcing(task.id, "failed", input.error);
     const fresh = await prisma.sourcingTask.findUnique({ where: { id: task.id }, select: { sourcingState: true, aiState: true } });
     return NextResponse.json({ ok: true, desired: fresh });
   });

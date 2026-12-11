@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import { AiKeyPrompt } from "@/components/AiKeyPrompt";
+import { NotificationProvider } from "@/components/notifications/NotificationProvider";
 import { Sidebar } from "@/components/Sidebar";
 
 /** The signed-in workspace: left navigation + page. The public landing page lives in the (site) group. */
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
+    <NotificationProvider>
     <div className="flex min-h-screen bg-white">
       <Sidebar />
       <main className="min-w-0 flex-1 bg-white">
@@ -17,5 +19,6 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <AiKeyPrompt />
       </main>
     </div>
+    </NotificationProvider>
   );
 }

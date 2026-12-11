@@ -5,11 +5,23 @@ import { call, useStorage } from "../lib";
 import { toActive } from "../searchParams";
 import LinkedInCard from "./LinkedInCard";
 
+/** Interns, trainees, freshers: their profiles say "Student" / "Intern" / "Aspiring ...", never a senior title. */
+export const isEntryLevelJob = (job: ActiveJob): boolean => /\b(intern(?:ship)?s?|trainee|fresher|freshers|graduate|entry[- ]level|apprentice|campus)\b/i.test(job.title ?? "");
+const ENTRY_WORDS = '("Intern" OR "Internship" OR "Trainee" OR "Student" OR "Fresher" OR "Aspiring" OR "Graduate")';
+const ENTRY_NOT = "-senior -lead -manager -director -head -principal -architect";
+/** The job's role words without the level word ("Data Science Intern" -> "Data Science"). */
+const roleWords = (title: string) => title.replace(/\(.*?\)/g, " ").replace(/\b(intern(?:ship)?s?|trainee|fresher|freshers|graduate|entry[- ]level|apprentice|campus|senior|junior|lead|sr\.?|jr\.?)\b/gi, " ").replace(/\s+/g, " ").trim();
+
 /** "Product 360" "Master Data Management" Riyadh: the job's own words, as a LinkedIn people-search. */
 export function linkedinSearchUrl(job: ActiveJob): string {
-  const skills = (job.mustHaveSkills?.length ? job.mustHaveSkills : job.coreKeywords ?? []).slice(0, 3).map((s) => `"${s.replace(/\s*\(.*?\)\s*/g, " ").trim()}"`);
+  const entry = isEntryLevelJob(job);
+  const skills = (job.mustHaveSkills?.length ? job.mustHaveSkills : job.coreKeywords ?? []).slice(0, entry ? 2 : 3).map((s) => `"${s.replace(/\s*\(.*?\)\s*/g, " ").trim()}"`);
   const where = job.locations?.[0] ?? "";
-  const keywords = [...skills, where].filter(Boolean).join(" ");
+  // An intern search needs the level in it: the role words, then intern OR student OR fresher ..., and no senior people.
+  const role = entry ? roleWords(job.title ?? "") : "";
+  const keywords = entry
+    ? [role ? `"${role}"` : "", ...skills, '(Intern OR Student OR Trainee OR Fresher OR Aspiring OR Graduate)', where, "NOT senior NOT manager NOT lead NOT director"].filter(Boolean).join(" ")
+    : [...skills, where].filter(Boolean).join(" ");
   return `https://www.linkedin.com/search/results/people/?${new URLSearchParams({ keywords, origin: "GLOBAL_SEARCH_HEADER" })}`;
 }
 
@@ -22,11 +34,12 @@ export function xrayQueries(job: ActiveJob): string[] {
   const n = normalizeLocation(place);
   const names = n.kind === "remote" ? [] : n.terms.length ? n.terms : place ? [place] : [];
   const where = names.length ? ` (${names.map((n) => `"${n}"`).join(" OR ")})` : "";
-  const q = (...terms: string[]) => `site:linkedin.com/in ${terms.map((t) => `"${t}"`).join(" ")}${where}`;
+  const entry = isEntryLevelJob(job);
+  const q = (...terms: string[]) => `site:linkedin.com/in ${terms.map((t) => `"${t}"`).join(" ")}${entry ? ` ${ENTRY_WORDS}` : ""}${where}${entry ? ` ${ENTRY_NOT}` : ""}`;
   const out: string[] = [];
   for (let i = 0; i < Math.min(skills.length, 3); i++) for (let j = i + 1; j < Math.min(skills.length, 4); j++) out.push(q(skills[i]!, skills[j]!));
   skills.forEach((sk) => out.push(q(sk)));
-  if (job.title) out.push(q(plainSkill(job.title)));
+  if (job.title) out.push(q(plainSkill(entry ? roleWords(job.title) || job.title : job.title)));
   return [...new Set(out)].slice(0, 8);
 }
 const googleUrl = (q: string) => `https://www.google.com/search?${new URLSearchParams({ q, num: "50" })}`;

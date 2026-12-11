@@ -159,6 +159,7 @@ export async function completeBatch(batchId: string, note?: string): Promise<voi
     where: { id: batchId },
     data: { status: "completed", finishedAt: new Date(), error: note ? note.slice(0, 1000) : null },
   });
+  void import("@/server/hunt/taskNotify").then((m) => m.notifyBatch(batchId, "done")).catch(() => undefined);
 }
 
 /** Marks the batch failed and saves the reason (shown in the UI). */
@@ -167,4 +168,5 @@ export async function failBatch(batchId: string, error: string): Promise<void> {
     where: { id: batchId },
     data: { status: "failed", finishedAt: new Date(), error: error.slice(0, 1000) },
   });
+  void import("@/server/hunt/taskNotify").then((m) => m.notifyBatch(batchId, "failed")).catch(() => undefined);
 }
