@@ -1,12 +1,13 @@
 "use client";
 
-import { Download, ExternalLink, FileText, FileWarning, X } from "lucide-react";
+import { Bookmark, BookmarkCheck, FileText, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
 import { Requirement } from "./Requirement";
-import { hunt, STAGES, STAGE_LABEL, type MatchDetail } from "@/lib/hunt";
+import { hunt, STAGES, STAGE_LABEL, type CandidateRow, type MatchDetail } from "@/lib/hunt";
+import { DualScores } from "./DualScores";
 import { ProfileLink } from "./ProfileLink";
-import { ResumeDrop } from "./ResumeDrop";
+import { ResumeTab } from "./ResumeTab";
 import { WhyMatches } from "./WhyMatches";
 import { Avatar, Badge, Button, inputClass, Notice, Skeleton, SourceBadge, TierBadge } from "./ui";
 
@@ -14,8 +15,8 @@ type Tab = "overview" | "notes" | "resume" | "activity";
 
 const EVENT_TEXT: Record<string, string> = { stage: "Stage change", note: "Note added", override: "Score overridden", override_cleared: "Override removed", capture: "Captured from Naukri", evaluation: "Evaluated", rubric: "Rubric changed", rescore: "Re-evaluated", interview: "Interview scheduled", reminder: "Reminder set", resume_view: "Resume viewed", resume_download: "Resume downloaded" };
 
-/** Everything about one candidate for one job, in a side panel. The resume opens here, from XS-Hunt's own storage. */
-export function CandidateDrawer({ matchId, candidateId, initialTab = "overview", canEdit, onClose, onChanged }: { matchId: string; candidateId: string; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void }) {
+/** Everything about one candidate for one job, as a centered overlay: the person on the left, the details (overview, resume, notes, activity) on the right. */
+export function CandidateDrawer({ matchId, candidateId, row, initialTab = "overview", canEdit, onClose, onChanged }: { matchId: string; candidateId: string; row?: CandidateRow | null; initialTab?: Tab; canEdit: boolean; onClose: () => void; onChanged: () => void }) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,29 +24,12 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
   const [busy, setBusy] = useState(false);
   const [when, setWhen] = useState("");
   const [remind, setRemind] = useState({ at: "", text: "" });
-  const [resumeState, setResumeState] = useState<"checking" | "pdf" | "text" | "none">("checking");
-  const [resumeText, setResumeText] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState(false);
 
   const load = useCallback(() => {
     hunt.match(matchId).then(setDetail).catch((e: unknown) => setError(toMessage(e)));
   }, [matchId]);
   useEffect(load, [load]);
-
-  useEffect(() => {
-    if (tab !== "resume") return;
-    setResumeState("checking");
-    fetch(`/api/candidates/${candidateId}/resume`, { cache: "no-store" })
-      .then(async (r) => {
-        if (!r.ok) return setResumeState("none");
-        if ((r.headers.get("content-type") ?? "").includes("pdf")) return setResumeState("pdf");
-        if ((r.headers.get("content-type") ?? "").startsWith("text/")) {
-          setResumeText(await r.text());
-          return setResumeState("text");
-        }
-        setResumeState("pdf"); // other documents: offered as a download
-      })
-      .catch(() => setResumeState("none"));
-  }, [tab, candidateId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -72,91 +56,88 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
   const tabs: Array<[Tab, string]> = [["overview", "Overview"], ["resume", "Resume"], ["notes", "Notes & interviews"], ["activity", "Activity"]];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-zinc-950/30" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside role="dialog" aria-modal="true" aria-label="Candidate details" className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
-        <header className="flex items-start gap-3 border-b border-zinc-200 p-4">
-          <Avatar name={c?.name ?? null} size={44} />
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-lg font-semibold text-zinc-950">{c?.name ?? "Loading…"}</h2>
-            <p className="truncate text-sm text-zinc-600">{c?.headline}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              {c?.sources.map((s) => <SourceBadge key={s} source={s} />)}
-              {detail?.evaluation && <TierBadge tier={detail.evaluation.tier} />}
-              {detail && <Badge tone="indigo">{STAGE_LABEL[detail.match.stage as keyof typeof STAGE_LABEL] ?? detail.match.stage}</Badge>}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/45 p-2 backdrop-blur-sm sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label="Candidate details" className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl lg:h-[88vh] lg:flex-row">
+        {/* the person */}
+        <aside className="flex shrink-0 flex-col gap-4 overflow-y-auto border-b border-zinc-200 bg-zinc-50 p-5 lg:w-80 lg:border-b-0 lg:border-r">
+          <div className="flex items-start gap-3">
+            <Avatar name={c?.name ?? null} size={52} />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-lg font-semibold leading-snug text-zinc-950">{c?.name ?? "Loading…"}</h2>
+              <p className="text-sm text-zinc-600">{c?.headline}</p>
             </div>
-            {detail?.requirement && <div className="mt-2"><Requirement hrName={detail.requirement.hrName} clientName={detail.requirement.clientName} domain={detail.requirement.domain} /></div>}
-            {(detail?.links ?? []).length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {detail!.links!.map((l) => (
-                  <ProfileLink key={l.url} link={l} matchId={matchId} primary canEdit={canEdit} label={`Open on ${l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "shine" ? "Shine" : l.source === "github" ? "GitHub" : l.source}`} onChanged={() => load()} />
-                ))}
-              </div>
-            )}
+            <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-200 lg:hidden"><X className="size-5" aria-hidden="true" /></button>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-100">
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </header>
+          {detail && <DualScores profile={detail.match.overrideScore ?? detail.match.aiScore} resume={detail.match.resumeScore} size={60} />}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {c?.sources.map((s) => <SourceBadge key={s} source={s} />)}
+            {detail?.evaluation && <TierBadge tier={detail.evaluation.tier} />}
+          </div>
+          {row && (
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs">
+              {[["Experience", row.experienceYears !== null ? `${row.experienceYears} yrs` : null], ["Location", row.location], ["CTC", row.ctc], ["Notice", row.noticePeriod]].filter(([, v]) => v).map(([k, v]) => (
+                <div key={k as string}><dt className="text-zinc-500">{k}</dt><dd className="font-medium text-zinc-900">{v}</dd></div>
+              ))}
+            </dl>
+          )}
+          {detail?.requirement && (
+            <div className="rounded-lg border border-zinc-200 bg-white p-2.5">
+              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Requirement</p>
+              <p className="text-sm font-medium text-zinc-900">{detail.requirement.jobTitle}</p>
+              <div className="mt-1"><Requirement hrName={detail.requirement.hrName} clientName={detail.requirement.clientName} domain={detail.requirement.domain} compact /></div>
+            </div>
+          )}
+          {detail && (
+            <div className="space-y-2">
+              <label htmlFor="drawer-stage" className="block text-xs font-medium text-zinc-700">Candidate status</label>
+              <select id="drawer-stage" disabled={!canEdit || busy} value={detail.match.stage} onChange={(e) => (e.target.value === "rejected" ? setRejecting(true) : void act({ action: "stage", to: e.target.value }))} className="h-9 w-full rounded-lg border border-zinc-200 bg-white px-2 text-sm">
+                {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
+              </select>
+              {detail.match.stage === "rejected" && <Badge tone="red">Rejected: {detail.match.rejectionReason}</Badge>}
+              {rejecting && detail.match.stage !== "rejected" && canEdit && <RejectForm busy={busy} onReject={(reason) => void act({ action: "stage", to: "rejected", reason }, () => setRejecting(false))} onCancel={() => setRejecting(false)} />}
+              {canEdit && detail.match.stage !== "rejected" && (
+                <Button className="w-full" onClick={() => void act({ action: "shortlist", value: !detail.match.shortlisted })} disabled={busy}>
+                  {detail.match.shortlisted ? <BookmarkCheck className="size-3.5" aria-hidden="true" /> : <Bookmark className="size-3.5" aria-hidden="true" />} {detail.match.shortlisted ? "Shortlisted" : "Shortlist"}
+                </Button>
+              )}
+            </div>
+          )}
+          {(detail?.links ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {detail!.links!.map((l) => (
+                <ProfileLink key={l.url} link={l} matchId={matchId} primary canEdit={canEdit} label={`Open on ${l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "shine" ? "Shine" : l.source === "github" ? "GitHub" : l.source}`} onChanged={() => load()} />
+              ))}
+            </div>
+          )}
+        </aside>
 
-        <nav role="tablist" aria-label="Candidate sections" className="flex gap-1 border-b border-zinc-200 px-3">
-          {tabs.map(([id, label]) => (
-            <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)} className={`-mb-px border-b-2 px-3 py-2.5 text-sm ${tab === id ? "border-accent font-medium text-accent" : "border-transparent text-zinc-600 hover:text-zinc-950"}`}>
-              {label}
-            </button>
-          ))}
-        </nav>
+        {/* the details */}
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex items-center justify-between border-b border-zinc-200 pr-3">
+            <nav role="tablist" aria-label="Candidate sections" className="flex gap-1 overflow-x-auto px-3">
+              {tabs.map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={tab === id} type="button" onClick={() => setTab(id)} className={`-mb-px whitespace-nowrap border-b-2 px-3 py-3 text-sm ${tab === id ? "border-accent font-medium text-accent" : "border-transparent text-zinc-600 hover:text-zinc-950"}`}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <button type="button" onClick={onClose} aria-label="Close" className="hidden rounded-lg p-1.5 text-zinc-600 hover:bg-zinc-100 lg:block"><X className="size-5" aria-hidden="true" /></button>
+          </div>
 
-        <div className="flex-1 overflow-y-auto p-4">
-          {error && <div className="mb-3"><Notice>{error}</Notice></div>}
-          {!detail && !error && <Skeleton className="h-48" />}
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            {error && <div className="mb-3"><Notice>{error}</Notice></div>}
+            {!detail && !error && <Skeleton className="h-48" />}
 
-          {detail && tab === "overview" && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <label htmlFor="drawer-stage" className="text-sm text-zinc-700">Candidate status</label>
-                <select id="drawer-stage" disabled={!canEdit || busy} value={detail.match.stage} onChange={(e) => (e.target.value === "rejected" ? setTab("notes") : void act({ action: "stage", to: e.target.value }))} className="h-9 rounded-lg border border-zinc-200 bg-white px-2 text-sm">
-                  {STAGES.map((s) => <option key={s} value={s}>{STAGE_LABEL[s]}</option>)}
-                </select>
-                {detail.match.stage === "rejected" && <Badge tone="red">Rejected: {detail.match.rejectionReason}</Badge>}
-              </div>
+            {detail && tab === "overview" && (
               <WhyMatches matchId={matchId} canEdit={canEdit} onChanged={() => { load(); onChanged(); }} />
-            </div>
-          )}
+            )}
 
-          {detail && tab === "resume" && (
-            <div>
-              <div className="mb-3"><ResumeDrop candidateId={candidateId} jobId={detail.match.job.id} canEdit={canEdit} onDone={() => { load(); setTab("resume"); onChanged(); }} /></div>
-              {resumeState === "checking" && <Skeleton className="h-64" />}
-              {resumeState === "pdf" && (
-                <div className="space-y-2">
-                  <div className="flex gap-2">
-                    <a className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-medium hover:bg-zinc-50" href={`/api/candidates/${candidateId}/resume?download=1`}><Download className="size-3.5" aria-hidden="true" /> Download</a>
-                    <a className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-xs font-medium hover:bg-zinc-50" href={`/api/candidates/${candidateId}/resume`} target="_blank" rel="noopener noreferrer"><ExternalLink className="size-3.5" aria-hidden="true" /> Open in new tab</a>
-                  </div>
-                  <iframe title="Resume" src={`/api/candidates/${candidateId}/resume`} className="h-[70vh] w-full rounded-lg border border-zinc-200 bg-zinc-50" />
-                </div>
-              )}
-              {resumeState === "text" && (
-                <div className="space-y-2">
-                  <Notice tone="amber">Only the profile/CV text was captured, not the original file.</Notice>
-                  <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-sans text-sm text-zinc-800">{resumeText}</pre>
-                </div>
-              )}
-              {resumeState === "none" && (
-                <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-zinc-300 px-6 py-12 text-center">
-                  <FileWarning className="size-8 text-zinc-400" aria-hidden="true" />
-                  <h3 className="font-medium text-zinc-950">No resume saved for this candidate</h3>
-                  <p className="max-w-sm text-sm text-zinc-600">Drop the resume above, or download it from Naukri: the extension recognises a file named like <code>Naukri_Name[3y_5m].pdf</code> and offers to attach it here. Nothing is opened on Naukri automatically, so no credits are used.</p>
-                </div>
-              )}
-            </div>
-          )}
+            {detail && tab === "resume" && (
+              <ResumeTab candidateId={candidateId} detail={detail} canEdit={canEdit} onChanged={() => { load(); onChanged(); }} />
+            )}
 
           {detail && tab === "notes" && (
             <div className="space-y-5">
-              {detail.match.stage !== "rejected" && canEdit && (
-                <RejectForm busy={busy} onReject={(reason) => void act({ action: "stage", to: "rejected", reason })} />
-              )}
               <section>
                 <h3 className="mb-1.5 text-sm font-medium text-zinc-950">Notes</h3>
                 {canEdit && (
@@ -228,20 +209,24 @@ export function CandidateDrawer({ matchId, candidateId, initialTab = "overview",
               {detail.events.length === 0 && <li className="text-sm text-zinc-500">No activity yet.</li>}
             </ol>
           )}
-        </div>
-      </aside>
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
 
-export function RejectForm({ busy, onReject }: { busy: boolean; onReject: (reason: string) => void }) {
+export function RejectForm({ busy, onReject, onCancel }: { busy: boolean; onReject: (reason: string) => void; onCancel?: () => void }) {
   const [reason, setReason] = useState("");
   return (
     <section className="rounded-lg border border-rose-200 bg-rose-50 p-3">
       <h3 className="text-sm font-medium text-rose-900">Reject candidate</h3>
-      <div className="mt-1.5 flex gap-2">
-        <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required, kept in the history)" aria-label="Rejection reason" />
-        <Button variant="danger" disabled={reason.trim().length < 3} loading={busy} onClick={() => onReject(reason.trim())}>Reject</Button>
+      <div className="mt-1.5 flex flex-col gap-2">
+        <input className={inputClass} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (required, kept in the history)" aria-label="Rejection reason" />
+        <div className="flex justify-end gap-2">
+          {onCancel && <Button onClick={onCancel}>Cancel</Button>}
+          <Button variant="danger" disabled={reason.trim().length < 3} loading={busy} onClick={() => onReject(reason.trim())}>Reject</Button>
+        </div>
       </div>
     </section>
   );

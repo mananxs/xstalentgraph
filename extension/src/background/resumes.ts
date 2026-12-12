@@ -8,10 +8,19 @@ import { parseNaukriResumeName, type PendingResume } from "../shared/resumeName"
  *   2. asks XS-Hunt which of the recruiter's candidates it is (name AND experience must agree for a confident match),
  *   3. shows the result in the side panel for ONE tap: the recruiter confirms the candidate and gives the file,
  *   4. uploads it; the platform stores it and scores it as the Resume Match Score (separately from the profile score).
- * The extension cannot read files from disk, so the file comes from the recruiter (drag it onto the panel or choose it); fetching the same
- * Naukri link again is offered as a second option, with its warning. Nothing is attached without that confirmation.
+ * Where the file's bytes come from:
+ *   - FROM DISK, by itself, when the recruiter has switched on "Allow access to file URLs" for the extension (chrome://extensions, one time): the
+ *     extension reads the file Chrome just saved. No dragging, no second download. A single confident match (name AND experience) is attached at once.
+ *   - otherwise the recruiter drags the file onto the panel or chooses it; fetching the same Naukri link again is the last option (it may count
+ *     as another download). Without file access nothing is attached without the recruiter's confirmation.
  */
 export const RESUME_KEY = "resume.pending";
+
+/** "C:\\Users\\x\\Downloads\\a b.docx" / "/home/x/a.docx" -> a file:// address. */
+export function fileUrlOf(path: string): string {
+  const p = path.replace(/\\/g, "/");
+  return p.startsWith("/") ? `file://${encodeURI(p)}` : `file:///${encodeURI(p)}`;
+}
 const MAX_PENDING = 10;
 
 export interface InboxDeps {
@@ -65,9 +74,31 @@ export function createResumeInbox(deps: InboxDeps) {
     const id = `dl-${item.id}`;
     if ((await list()).some((i) => i.id === id)) return null; // one event per download
     const fileName = item.filename!.replace(/^.*[\\/]/, "");
-    const entry: PendingResume = { id, fileName, name: parsed.name, expText: parsed.expText, status: "matching", candidates: [], url: item.finalUrl || item.url, mime: item.mime, at: now() };
+    const entry: PendingResume = { id, fileName, name: parsed.name, expText: parsed.expText, status: "matching", candidates: [], localPath: item.filename, url: item.finalUrl || item.url, mime: item.mime, at: now() };
     await save([entry, ...(await list())]);
-    return recheck(id);
+    const done = await recheck(id);
+    // One confident match and the file readable from disk: attach and score it without asking for anything.
+    if (done?.status === "ready" && (await canReadLocal())) {
+      const sure = done.candidates.filter((x) => x.confidence === "high");
+      if (sure.length === 1 && done.candidates.length === 1) {
+        try {
+          return await attach(id, { candidateId: sure[0]!.candidateId, jobId: sure[0]!.jobId, local: true });
+        } catch (e) {
+          await patch(id, { error: `Could not read the file from disk (${(e as Error).message.slice(0, 120)}). Choose it instead.` });
+        }
+      }
+    }
+    return (await list()).find((i) => i.id === id) ?? done;
+  }
+
+  /** Has the recruiter allowed this extension to read local files? (chrome://extensions -> XS-Hunt -> "Allow access to file URLs") */
+  async function canReadLocal(): Promise<boolean> {
+    try {
+      const fn = (c.extension as unknown as { isAllowedFileSchemeAccess?: () => Promise<boolean> | boolean } | undefined)?.isAllowedFileSchemeAccess;
+      return fn ? Boolean(await fn.call(c.extension)) : false;
+    } catch {
+      return false;
+    }
   }
 
   /** (Re)runs the identification: the active job first, then every job of the recruiter. */
@@ -91,7 +122,7 @@ export function createResumeInbox(deps: InboxDeps) {
    * Attaches the resume to the candidate the recruiter confirmed. `file` is the file the recruiter gave (base64); without it `refetch` asks Naukri for the
    * same link again (this may count as another download on Naukri's side).
    */
-  async function attach(id: string, p: { candidateId: string; jobId: string; fileBase64?: string; refetch?: boolean }): Promise<PendingResume | null> {
+  async function attach(id: string, p: { candidateId: string; jobId: string; fileBase64?: string; refetch?: boolean; local?: boolean }): Promise<PendingResume | null> {
     const entry = (await list()).find((i) => i.id === id);
     if (!entry) throw new Error("That resume is no longer in the list.");
     const cand = entry.candidates.find((x) => x.candidateId === p.candidateId);
@@ -99,6 +130,10 @@ export function createResumeInbox(deps: InboxDeps) {
     if (p.fileBase64) {
       const bytes = Uint8Array.from(atob(p.fileBase64), (ch) => ch.charCodeAt(0));
       blob = new Blob([bytes], { type: entry.mime || "application/pdf" });
+    } else if (p.local && entry.localPath) {
+      const res = await deps.fetch(fileUrlOf(entry.localPath));
+      if (!res.ok) throw new Error(`the file could not be opened (${res.status})`);
+      blob = new Blob([await res.arrayBuffer()], { type: entry.mime || (/\.pdf$/i.test(entry.fileName) ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document") });
     } else if (p.refetch && entry.url && /^https:\/\/([\w-]+\.)*naukri\.com\//i.test(entry.url)) {
       const res = await deps.fetch(entry.url, { credentials: "include" });
       if (!res.ok) throw new Error(`Naukri answered ${res.status} when the file was fetched again. Choose the downloaded file instead.`);
@@ -119,6 +154,6 @@ export function createResumeInbox(deps: InboxDeps) {
     await save((await list()).filter((i) => i.id !== id));
   }
 
-  return { onDownloaded, recheck, attach, dismiss, list };
+  return { onDownloaded, recheck, attach, dismiss, list, canReadLocal };
 }
 export type ResumeInbox = ReturnType<typeof createResumeInbox>;

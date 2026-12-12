@@ -26,6 +26,8 @@ export interface PendingResume {
   expText: string;
   status: "matching" | "ready" | "nomatch" | "attached" | "error";
   candidates: Array<{ candidateId: string; matchId: string; jobId: string; jobTitle: string; name: string | null; headline: string | null; expYears: number | null; hasResume: boolean; resumeScore: number | null; confidence: "high" | "possible" | "low"; reasons: string[] }>;
+  /** Where the browser saved the file (read from disk when the recruiter allowed file access for the extension). */
+  localPath?: string;
   /** Where Naukri served it from (used only when the recruiter asks to fetch it again). */
   url?: string;
   mime?: string;

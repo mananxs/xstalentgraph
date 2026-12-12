@@ -408,7 +408,7 @@ export type PanelToBg =
   | { type: "FOCUS_CARD"; tabId: number; domId: string }
   | { type: "LINKEDIN_QUEUE"; refresh?: boolean }
   | { type: "AGENT_TICK" }
-  | { type: "RESUME_ATTACH"; id: string; candidateId: string; jobId: string; fileBase64?: string; refetch?: boolean }
+  | { type: "RESUME_ATTACH"; id: string; candidateId: string; jobId: string; fileBase64?: string; refetch?: boolean; local?: boolean }
   | { type: "RESUME_RECHECK"; id: string }
   | { type: "RESUME_DISMISS"; id: string }
   | { type: "ENSURE_CONTENT"; tabId: number };

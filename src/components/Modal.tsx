@@ -19,15 +19,22 @@ interface ModalProps {
 /** Accessible dialog: Escape and backdrop close it, focus moves inside and returns afterwards. */
 export function Modal({ open, onClose, title, description, children, widthClass = "max-w-2xl", busy = false }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // The latest callbacks live in refs: a parent that re-renders (live data, polling) hands over a NEW onClose every time, and an effect that depended
+  // on it would run again and pull the focus out of the field being typed in.
+  const onCloseRef = useRef(onClose);
+  const busyRef = useRef(busy);
+  onCloseRef.current = onClose;
+  busyRef.current = busy;
 
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
+      if (event.key === "Escape" && !busyRef.current) onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
-    const timer = setTimeout(() => panelRef.current?.focus(), 30);
+    // Focus the dialog once, and only when nothing inside it (an autofocus field) already has the focus.
+    const timer = setTimeout(() => { if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus(); }, 30);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
@@ -36,7 +43,7 @@ export function Modal({ open, onClose, title, description, children, widthClass 
       document.body.style.overflow = overflow;
       previous?.focus?.();
     };
-  }, [open, onClose, busy]);
+  }, [open]);
 
   return (
     <AnimatePresence>

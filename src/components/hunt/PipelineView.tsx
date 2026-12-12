@@ -2,7 +2,7 @@
 
 import { DualScores } from "./DualScores";
 import { LayoutList, Kanban } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useJobs } from "@/hooks/useJobs";
 import { useRole } from "@/hooks/useRole";
 import { toMessage } from "@/lib/api";
@@ -12,7 +12,11 @@ import { CandidateDrawer } from "./CandidateDrawer";
 import { RejectDialog } from "./Dialogs";
 import { Avatar, Badge, Empty, Notice, PageHeader, Skeleton, SourceBadge, TierBadge } from "./ui";
 
-const COL_TONE: Record<string, string> = { hired: "border-t-emerald-500", rejected: "border-t-rose-400", offer: "border-t-indigo-500" };
+const COL_TONE: Record<string, string> = { hired: "border-t-emerald-500", rejected: "border-t-rose-400", offer: "border-t-indigo-500", l1: "border-t-sky-400", l2: "border-t-sky-500", client_round: "border-t-violet-500" };
+/** The board starts at Sourced ("New" candidates are shown there). Short column titles keep ten columns readable in one window. */
+const KANBAN_STAGES = STAGES.filter((s) => s !== "new");
+const SHORT: Record<string, string> = { sourced: "Sourced", shortlisted: "Shortlisted", screening: "Screening", shared_with_client: "Shared to client", l1: "L1", l2: "L2", client_round: "Client round", offer: "Offer", hired: "Hired", rejected: "Rejected" };
+const EDGE = 70;
 
 /** The eleven-stage ATS pipeline of one job: list or drag-and-drop Kanban, with live stage counts. Every move is saved and audited. */
 export function PipelineView({ initialJobId, pending }: { initialJobId: string | null; pending: boolean }) {
@@ -27,6 +31,8 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
   const [over, setOver] = useState<string | null>(null);
   const [open, setOpen] = useState<CandidateRow | null>(null);
   const [reject, setReject] = useState<CandidateRow | null>(null);
+  const lists = useRef<Record<string, HTMLUListElement | null>>({});
+  const pointer = useRef<{ x: number; y: number; col: string | null }>({ x: 0, y: 0, col: null });
 
   useEffect(() => { if (!jobId && jobs[0]) setJobId(jobs[0].id); }, [jobs, jobId]);
   const load = useCallback(async () => {
@@ -45,10 +51,33 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
 
   const shown = useMemo(() => (pending ? rows.filter((r) => ["new", "sourced"].includes(r.stage)) : rows), [rows, pending]);
   const byStage = useMemo(() => {
-    const m = new Map<string, CandidateRow[]>(STAGES.map((s) => [s, []]));
-    for (const r of shown) (m.get(r.stage) ?? m.get("new")!).push(r);
+    const m = new Map<string, CandidateRow[]>(KANBAN_STAGES.map((s) => [s, []]));
+    for (const r of shown) (m.get(r.stage) ?? m.get("sourced")!).push(r);
     return m;
   }, [shown]);
+
+  // While a card is being dragged, the page (and the column under the pointer) scrolls by itself near its edges, so a long list never has to be scrolled by hand.
+  useEffect(() => {
+    if (!dragId) return;
+    const track = (e: DragEvent) => { pointer.current.x = e.clientX; pointer.current.y = e.clientY; };
+    window.addEventListener("dragover", track);
+    let raf = 0;
+    const step = () => {
+      const { y, col } = pointer.current;
+      const speed = (d: number) => Math.round(Math.min(1, (EDGE - d) / EDGE) * 22);
+      if (y > 0 && y < EDGE) window.scrollBy(0, -speed(y));
+      else if (y > window.innerHeight - EDGE) window.scrollBy(0, speed(window.innerHeight - y));
+      const list = col ? lists.current[col] : null;
+      if (list) {
+        const r = list.getBoundingClientRect();
+        if (y > r.top && y < r.top + EDGE) list.scrollTop -= speed(y - r.top);
+        else if (y < r.bottom && y > r.bottom - EDGE) list.scrollTop += speed(r.bottom - y);
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => { window.removeEventListener("dragover", track); cancelAnimationFrame(raf); };
+  }, [dragId]);
 
   async function move(row: CandidateRow, to: string, reason?: string) {
     if (row.stage === to) return;
@@ -67,7 +96,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
     <div className="mx-auto flex max-w-[1600px] flex-col gap-4 px-4 py-6 sm:px-6 lg:px-8">
       <PageHeader
         title="Pipeline"
-        subtitle={pending ? "Candidates still waiting for a first decision (New or Sourced, not shortlisted yet)." : "Drag candidates between the eleven stages. Every move is recorded."}
+        subtitle={pending ? "Candidates still waiting for a first decision (New or Sourced, not shortlisted yet)." : "Drag a candidate to a column, or open their card to change the status. Every move is recorded."}
         actions={
           <>
             <select value={jobId ?? ""} onChange={(e) => setJobId(e.target.value)} aria-label="Job" className="h-9 max-w-64 rounded-lg border border-zinc-200 bg-white px-2 text-sm">
@@ -86,42 +115,37 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
       {loading && rows.length === 0 && <Skeleton className="h-64" />}
 
       {jobId && view === "kanban" && (
-        <div className="flex gap-3 overflow-x-auto pb-3" role="list" aria-label="Pipeline stages">
-          {STAGES.map((s) => {
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 xl:grid-cols-10" role="list" aria-label="Pipeline stages">
+          {KANBAN_STAGES.map((s) => {
             const list = byStage.get(s) ?? [];
+            const isOver = over === s;
             return (
               <section key={s} role="listitem" aria-label={`${STAGE_LABEL[s]}, ${list.length} candidates`}
-                onDragOver={(e) => { if (canEdit) { e.preventDefault(); setOver(s); } }} onDragLeave={() => setOver((o) => (o === s ? null : o))}
+                onDragOver={(e) => { if (canEdit) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; pointer.current.col = s; if (over !== s) setOver(s); } }}
+                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === s ? null : o)); }}
                 onDrop={(e) => { e.preventDefault(); setOver(null); const row = rows.find((r) => r.matchId === dragId); setDragId(null); if (!row || !canEdit) return; if (s === "rejected") setReject(row); else void move(row, s); }}
-                className={`flex w-64 shrink-0 flex-col rounded-xl border border-t-4 bg-zinc-100/60 ${COL_TONE[s] ?? "border-t-zinc-300"} ${over === s ? "border-accent bg-accent/5" : "border-zinc-200"}`}>
-                <header className="flex items-center justify-between px-3 py-2">
-                  <h2 className="text-sm font-semibold text-zinc-900">{STAGE_LABEL[s]}</h2>
-                  <Badge>{list.length}</Badge>
+                className={`flex min-w-0 flex-col rounded-xl border border-t-4 transition-colors ${COL_TONE[s] ?? "border-t-zinc-300"} ${isOver ? "border-accent bg-accent/10 ring-2 ring-accent/30" : "border-zinc-200 bg-zinc-100/60"}`}>
+                <header className="flex items-center justify-between gap-1 px-2 py-1.5" title={STAGE_LABEL[s]}>
+                  <h2 className="truncate text-xs font-semibold text-zinc-900">{SHORT[s] ?? STAGE_LABEL[s]}</h2>
+                  <span className="rounded-full bg-white px-1.5 text-[11px] font-medium tabular-nums text-zinc-700 ring-1 ring-zinc-200">{list.length}</span>
                 </header>
-                <ul className="flex min-h-24 flex-1 flex-col gap-2 p-2">
+                <ul ref={(el) => { lists.current[s] = el; }} className="flex max-h-[calc(100vh-17rem)] min-h-28 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5">
                   {list.map((r) => (
-                    <li key={r.matchId} draggable={canEdit} onDragStart={() => setDragId(r.matchId)} onDragEnd={() => { setDragId(null); setOver(null); }}
-                      className={`cursor-grab rounded-lg border border-zinc-200 bg-white p-2.5 shadow-sm hover:shadow ${dragId === r.matchId ? "opacity-50" : ""}`}>
-                      <button type="button" onClick={() => setOpen(r)} className="flex w-full items-start gap-2 text-left">
-                        <Avatar name={r.name} src={r.avatarUrl} size={28} />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-zinc-950">{r.name}</span>
-                          <span className="block truncate text-xs text-zinc-600">{r.headline}</span>
+                    <li key={r.matchId} draggable={canEdit} onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", r.matchId); setDragId(r.matchId); }} onDragEnd={() => { setDragId(null); setOver(null); pointer.current.col = null; }}
+                      className={`group rounded-lg border border-zinc-200 bg-white shadow-sm transition hover:border-accent/50 hover:shadow ${canEdit ? "cursor-grab active:cursor-grabbing" : ""} ${dragId === r.matchId ? "opacity-40" : ""}`}>
+                      <button type="button" onClick={() => setOpen(r)} className="block w-full p-1.5 text-left" title={`${r.name ?? ""}${r.headline ? ` · ${r.headline}` : ""}${r.clientName ? ` · ${r.clientName}` : ""}`}>
+                        <span className="flex items-center gap-1.5">
+                          <Avatar name={r.name} src={r.avatarUrl} size={20} />
+                          <span className="min-w-0 flex-1 truncate text-xs font-medium text-zinc-950 group-hover:text-accent">{r.name}</span>
                         </span>
-                        <DualScores profile={r.score} resume={r.resumeScore} size={32} compact />
+                        <span className="mt-1 flex items-center justify-between gap-1">
+                          <span className="min-w-0 flex-1 truncate text-[10px] text-zinc-500">{r.headline}</span>
+                          <span className={`shrink-0 rounded-md px-1 text-[11px] font-semibold tabular-nums ${r.score === null ? "bg-zinc-100 text-zinc-400" : r.score >= 75 ? "bg-emerald-100 text-emerald-800" : r.score >= 55 ? "bg-indigo-100 text-indigo-800" : "bg-amber-100 text-amber-800"}`} title={`Profile ${r.score ?? "n/a"}${typeof r.resumeScore === "number" ? ` · Resume ${r.resumeScore}` : ""}`}>{r.score ?? "–"}</span>
+                        </span>
                       </button>
-                      <div className="mt-1"><Requirement hrName={r.hrName} clientName={r.clientName} domain={r.domain} compact /></div>
-                      <div className="mt-1.5 flex flex-wrap gap-1"><TierBadge tier={r.tier} />{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</div>
-                      {!canEdit ? null : (
-                        <label className="mt-1.5 block"><span className="sr-only">Move {r.name}</span>
-                          <select value={r.stage} onChange={(e) => (e.target.value === "rejected" ? setReject(r) : void move(r, e.target.value))} className="h-7 w-full rounded-md border border-zinc-200 bg-white px-1 text-xs">
-                            {STAGES.map((x) => <option key={x} value={x}>{STAGE_LABEL[x]}</option>)}
-                          </select>
-                        </label>
-                      )}
                     </li>
                   ))}
-                  {list.length === 0 && <li className="px-1 py-3 text-center text-xs text-zinc-400">Empty</li>}
+                  {list.length === 0 && <li className={`rounded-lg border border-dashed px-1 py-4 text-center text-[11px] ${isOver ? "border-accent text-accent" : "border-zinc-300 text-zinc-400"}`}>{isOver ? "Drop here" : "Empty"}</li>}
                 </ul>
               </section>
             );
@@ -136,7 +160,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
             <tbody>
               {shown.map((r) => (
                 <tr key={r.matchId} className="border-b border-zinc-100 hover:bg-zinc-50">
-                  <td className="p-2.5"><button type="button" onClick={() => setOpen(r)} className="text-left"><span className="font-medium text-zinc-950">{r.name}</span><span className="block text-xs text-zinc-600">{r.headline}</span></button></td>
+                  <td className="p-2.5"><button type="button" onClick={() => setOpen(r)} className="group text-left"><span className="font-medium text-zinc-950 group-hover:text-accent group-hover:underline">{r.name}</span><span className="block text-xs text-zinc-600">{r.headline}</span></button></td>
                   <td>{r.sources.map((x) => <SourceBadge key={x} source={x} size={12} />)}</td>
                   <td><span className="mr-1.5 font-semibold tabular-nums">{r.score ?? "n/a"}</span><TierBadge tier={r.tier} /></td>
                   <td>
@@ -153,7 +177,7 @@ export function PipelineView({ initialJobId, pending }: { initialJobId: string |
         </div>
       )}
 
-      {open && <CandidateDrawer matchId={open.matchId} candidateId={open.candidateId} canEdit={canEdit} onClose={() => setOpen(null)} onChanged={() => void load()} />}
+      {open && <CandidateDrawer matchId={open.matchId} candidateId={open.candidateId} row={open} canEdit={canEdit} onClose={() => setOpen(null)} onChanged={() => void load()} />}
       <RejectDialog row={reject} onClose={() => setReject(null)} onConfirm={async (reason) => { if (reject) await move(reject, "rejected", reason); }} />
     </div>
   );

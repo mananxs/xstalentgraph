@@ -9,6 +9,7 @@ import { CardSkeleton } from "./CardSkeleton";
 import { EmptyState } from "./EmptyState";
 import { ErrorBanner } from "./ErrorBanner";
 import { ScoreRing } from "./ScoreRing";
+import { OpenCandidate } from "./hunt/OpenCandidate";
 
 /** Everyone shortlisted, across all jobs and both sources (GitHub sourcing + Resume Match). */
 export function ShortlistsView() {
@@ -54,7 +55,7 @@ export function ShortlistsView() {
           </h2>
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {data.github.map((row) => {
-              const Logo = INTEGRATION_LOGOS[row.source];
+              const Logo = INTEGRATION_LOGOS[row.source as keyof typeof INTEGRATION_LOGOS] ?? INTEGRATION_LOGOS.naukri;
               return (
               <li key={row.id} className="card-surface flex items-center gap-3 rounded-xl border border-zinc-200 p-4">
                 {row.avatarUrl ? (
@@ -65,7 +66,7 @@ export function ShortlistsView() {
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-1.5 truncate font-medium text-zinc-950">
                     <Logo size={14} />
-                    <span className="truncate">{row.name ?? row.login}</span>
+                    <OpenCandidate matchId={row.matchId} candidateId={row.candidateId} onChanged={load} className="truncate text-left hover:text-accent hover:underline"><span className="truncate">{row.name ?? row.login}</span></OpenCandidate>
                   </p>
                   {row.headline && <p className="truncate text-xs text-zinc-600">{row.headline}</p>}
                   <Link href={`/jobs/${row.jobId}`} className="block truncate text-xs text-accent hover:underline">
@@ -80,15 +81,10 @@ export function ShortlistsView() {
                 </div>
                 <div className="flex flex-col items-center gap-1">
                   {row.score !== null && <ScoreRing score={row.score} size={44} />}
-                  {row.source === "naukri" ? (
-                    <Link
-                      href={`/candidates/${row.candidateId}?job=${row.jobId}`}
-                      aria-label={`Resume of ${row.name ?? row.login}`}
-                      title={row.hasResume ? "Open the stored resume" : "Resume not captured yet"}
-                      className={row.hasResume ? "text-accent hover:text-accent-strong" : "text-zinc-400 hover:text-zinc-700"}
-                    >
+                  {row.source === "naukri" || row.source === "shine" ? (
+                    <OpenCandidate matchId={row.matchId} candidateId={row.candidateId} tab="resume" onChanged={load} ariaLabel={`Resume of ${row.name ?? row.login}`} title={row.hasResume ? "Open the resume and its match analysis" : "No resume yet"} className={row.hasResume ? "text-accent hover:text-accent-strong" : "text-zinc-400 hover:text-zinc-700"}>
                       <FileText className="size-4" aria-hidden="true" />
-                    </Link>
+                    </OpenCandidate>
                   ) : (
                     <a href={row.profileUrl} target="_blank" rel="noopener noreferrer" aria-label={`${row.login} profile`} className="text-zinc-600 hover:text-zinc-950">
                       <ExternalLink className="size-3.5" aria-hidden="true" />

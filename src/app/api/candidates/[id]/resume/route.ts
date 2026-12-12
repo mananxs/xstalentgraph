@@ -30,6 +30,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     if (!candidate) throw new ApiError(404, "Candidate not found.");
     const resumeId = url.searchParams.get("resumeId");
     const stored = await prisma.candidateResume.findFirst({ where: { candidateId: id, organizationId: recruiter.organizationId, ...(resumeId ? { id: uuidSchema.parse(resumeId) } : {}) }, orderBy: { createdAt: "desc" } });
+    const storedFile = stored ? { type: stored.fileType, name: stored.fileName } : candidate.resumeData ? { type: candidate.resumeFileType ?? "pdf", name: candidate.resumeFileName ?? "resume" } : null;
+    const storedText = stored?.text ?? candidate.resumeText ?? "";
+    // ?meta=1: what is stored, without sending the file (the card decides how to show it: a PDF inline, a Word file as its text).
+    if (url.searchParams.get("meta") === "1") {
+      if (!storedFile && !storedText) throw new ApiError(404, "No resume is stored for this candidate yet.");
+      return NextResponse.json({ hasFile: Boolean(storedFile), fileName: storedFile?.name ?? null, fileType: storedFile?.type ?? null, hasText: storedText.length > 0, chars: storedText.length });
+    }
+    // ?text=1: the resume's text for the in-page preview (never triggers a browser download).
+    if (url.searchParams.get("text") === "1") {
+      if (!storedText) throw new ApiError(404, "No resume text is stored for this candidate.");
+      await recordEvent({ organizationId: recruiter.organizationId, candidateId: id, kind: "resume_view", actorId: recruiter.id, data: { what: "text" } }).catch(() => {});
+      return new NextResponse(storedText, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+    }
     const download = url.searchParams.get("download") === "1";
     const audit = (what: string) => recordEvent({ organizationId: recruiter.organizationId, candidateId: id, kind: download ? "resume_download" : "resume_view", actorId: recruiter.id, data: { what } }).catch(() => {});
 

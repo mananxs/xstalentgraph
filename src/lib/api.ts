@@ -133,7 +133,7 @@ export interface ShortlistsResponse {
     jobId: string;
     jobTitle: string;
     candidateId: string;
-    source: "github" | "linkedin" | "cutshort" | "naukri";
+    source: "github" | "linkedin" | "cutshort" | "naukri" | "shine";
     headline: string | null;
     experienceYears: number | null;
     ctc: string | null;

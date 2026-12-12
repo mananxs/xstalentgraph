@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RESUME_KEY } from "../../background/resumes";
 import type { PendingResume } from "../../shared/resumeName";
 import { call, useStorage } from "../lib";
@@ -17,6 +17,21 @@ const toBase64 = (file: File) =>
     r.readAsDataURL(file);
   });
 
+/** Can this extension read the downloaded file from disk? (The recruiter turns that on once in chrome://extensions.) */
+function useFileAccess(): boolean | null {
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    const fn = (chrome.extension as unknown as { isAllowedFileSchemeAccess?: () => Promise<boolean> }).isAllowedFileSchemeAccess;
+    if (!fn) return setAllowed(false);
+    void Promise.resolve(fn.call(chrome.extension)).then((v) => live && setAllowed(Boolean(v))).catch(() => live && setAllowed(false));
+    const t = setInterval(() => void Promise.resolve(fn.call(chrome.extension)).then((v) => live && setAllowed(Boolean(v))).catch(() => {}), 4000); // picks up the switch being turned on
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  return allowed;
+}
+const openExtensionSettings = () => void chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` });
+
 /** Naukri resumes the browser just downloaded (Naukri_Name[3y_5m].pdf): who they belong to, and one tap to attach and score them. */
 export default function ResumeInbox() {
   const items = useStorage<PendingResume[]>("local", RESUME_KEY);
@@ -34,14 +49,15 @@ function Item({ item }: { item: PendingResume }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const fileAccess = useFileAccess();
   const chosen = item.candidates.find((c) => c.candidateId === pick);
 
-  async function attach(file?: File, refetch = false) {
+  async function attach(file?: File, refetch = false, local = false) {
     if (!chosen) return setErr("Choose which candidate this resume belongs to first.");
     setBusy(true);
     setErr("");
     try {
-      await call({ type: "RESUME_ATTACH", id: item.id, candidateId: chosen.candidateId, jobId: chosen.jobId, ...(file ? { fileBase64: await toBase64(file) } : {}), refetch });
+      await call({ type: "RESUME_ATTACH", id: item.id, candidateId: chosen.candidateId, jobId: chosen.jobId, ...(file ? { fileBase64: await toBase64(file) } : {}), refetch, local });
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -89,17 +105,29 @@ function Item({ item }: { item: PendingResume }) {
               </li>
             ))}
           </ul>
+          {fileAccess === true && item.localPath !== undefined && (
+            <button className="w-full rounded-lg bg-indigo-600 py-2 font-semibold text-white disabled:opacity-50" disabled={busy || !chosen} onClick={() => void attach(undefined, false, true)}>
+              {busy ? "Reading and scoring the resume…" : "Attach and score this resume"}
+            </button>
+          )}
+          {fileAccess === false && (
+            <div className="rounded-lg bg-white/80 p-2 text-[11px] text-slate-700">
+              <b>Skip the dragging:</b> allow the extension to read the file Chrome just saved. One time: open the extension&apos;s settings and turn on <i>Allow access to file URLs</i>.{" "}
+              <button className="font-semibold underline" onClick={openExtensionSettings}>Open settings</button>
+            </div>
+          )}
           <div
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void attach(f); }}
             className="rounded-lg border border-dashed border-indigo-300 bg-white/60 p-2 text-center"
           >
-            {busy ? "Reading and scoring the resume…" : <>Drop <b>{item.fileName}</b> here, or <button className="font-semibold underline" onClick={() => input.current?.click()}>choose the file</button></>}
+            {busy ? "Reading and scoring the resume…" : <>{fileAccess === true ? "Or drop" : "Drop"} <b>{item.fileName}</b> here, or <button className="font-semibold underline" onClick={() => input.current?.click()}>choose the file</button></>}
             <input ref={input} type="file" accept=".pdf,.doc,.docx" className="sr-only" aria-label="Choose the downloaded resume" onChange={(e) => { const f = e.target.files?.[0]; if (f) void attach(f); e.target.value = ""; }} />
           </div>
           {item.url && <button className="text-[11px] underline" disabled={busy} title="Asks Naukri for the same file again. This may count as another download on Naukri." onClick={() => void attach(undefined, true)}>Or fetch it again from Naukri (may count as another download)</button>}
         </div>
       )}
+      {item.status === "ready" && item.error && <p className="mt-1 text-amber-800">{item.error}</p>}
       {err && <p className="mt-1 text-rose-700">{err}</p>}
     </div>
   );

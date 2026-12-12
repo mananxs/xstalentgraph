@@ -273,7 +273,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
 
       {dupOpen && <DuplicatesDialog jobId={jobId} canEdit={canEdit} onClose={() => setDupOpen(false)} onChanged={() => void load()} />}
       {panel && <FindCandidatesPanel jobId={jobId} canEdit={canEdit} initialSite={panelSite} onClose={() => setPanel(false)} onCandidatesChanged={() => void load()} />}
-      {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} />}
+      {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} row={drawer.row} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} />}
       <RejectDialog row={reject} onClose={() => setReject(null)} onConfirm={async (reason) => { if (reject) await setStageOf(reject, "rejected", reason); }} />
       <CompareDialog open={compare} jobId={jobId} ids={selected} onClose={() => setCompare(false)} />
       <RetrievalDialog open={retrieve} jobId={jobId} rows={chosen} onClose={() => setRetrieve(false)} onDone={() => { setSelected([]); void load(); }} />

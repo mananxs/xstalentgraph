@@ -1,3 +1,6 @@
+## 2.9.0
+- Resumes: when you allow the extension to read local files (chrome://extensions -> XS-Hunt -> "Allow access to file URLs", one time), the downloaded Naukri resume is read from disk by itself. A single confident match (name and experience) is attached and scored at once; otherwise one tap, no dragging. Without that switch nothing changes (drag, choose, or fetch again), and the panel shows how to turn it on.
+
 ## 2.8.3
 - LinkedIn: searches for intern / trainee / fresher / graduate jobs now look for how such people describe themselves ("Intern", "Student", "Fresher", "Aspiring" ...) and rule out senior titles. Before, the word "intern" was dropped from the job title, so the search found experienced people.
 

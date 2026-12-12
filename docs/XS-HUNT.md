@@ -268,3 +268,10 @@ sourcing finishes, pauses or fails (Naukri, Shine, LinkedIn, GitHub, Cutshort), 
 **Internal database.** A candidate who clears L1 (their status moves to L2 or later) is added to the internal database automatically, once (`candidates.internalDbAt`). Talent Pool has an **Internal database** tab for them, and their card carries an "In internal database" badge.
 
 Database: migration `20261211000000_hr_workflow` (idempotent): `job_descriptions.clientName / domain`, `candidates.internalDbAt / internalDbJobId`, the `notifications` table, and the status remap.
+
+## Candidate card overlay, resume section, Kanban, resume from disk
+- **Candidate card** opens as a centered overlay (person on the left: scores, status, requirement, links; details on the right: overview, resume, notes, activity). Candidate names in Shortlists, Talent Pool and the Pipeline list open it directly.
+- **Resume section** shows the resume's match analysis (score, summary, strengths, concerns, per-criterion scores) and a preview of the stored resume: a PDF inline, a Word file as its text. Nothing is downloaded to look at it; Download is a button. Endpoints: `GET /api/candidates/:id/resume?meta=1` and `?text=1`.
+- **Kanban** shows ten columns that fit the window (no sideways scroll), compact cards, a highlighted drop column, and scrolls by itself near the edges while a card is dragged. "New" candidates appear under Sourced.
+- **Dialogs** keep the cursor in the field: the shared Modal no longer re-focuses when its parent re-renders.
+- **Resume from disk (extension 2.9.0).** With *Allow access to file URLs* on for the extension (one time, chrome://extensions), a downloaded `Naukri_Name[3y_5m].pdf/.docx` is read from the folder Chrome saved it in: a single confident match is attached and scored automatically, otherwise one tap. Without the switch, dragging / choosing the file still works.

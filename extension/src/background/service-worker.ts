@@ -234,7 +234,7 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
       void agent.tick().catch(() => {});
       return null;
     case "RESUME_ATTACH":
-      return resumes.attach(msg.id, { candidateId: msg.candidateId, jobId: msg.jobId, fileBase64: msg.fileBase64, refetch: msg.refetch });
+      return resumes.attach(msg.id, { candidateId: msg.candidateId, jobId: msg.jobId, fileBase64: msg.fileBase64, refetch: msg.refetch, local: msg.local });
     case "RESUME_RECHECK":
       return resumes.recheck(msg.id);
     case "RESUME_DISMISS":

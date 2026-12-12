@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { toMessage } from "@/lib/api";
 import { hunt, SOURCE_LABEL, STAGE_LABEL } from "@/lib/hunt";
+import { OpenCandidate } from "./OpenCandidate";
 import { Avatar, Badge, Card, Empty, inputClass, Notice, PageHeader, Skeleton, SourceBadge, TierBadge } from "./ui";
 
 /** Every person in the organization, once, with every job they were considered for. Deduplicated across sources. */
@@ -40,7 +41,7 @@ export function TalentPoolView({ initialTier }: { initialTier: string | null }) 
             <Card className="flex flex-col gap-2 p-4 sm:flex-row sm:items-start">
               <Avatar name={c.name} size={40} />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-zinc-950">{c.name}</h2>{c.sources.map((s) => <SourceBadge key={s} source={s} />)}{c.internalDbAt && <Badge tone="green" title={`Added ${new Date(c.internalDbAt).toLocaleDateString()} (cleared L1)`}>In internal database</Badge>}{c.hasResume && <Badge tone="green">Resume saved</Badge>}</div>
+                <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-zinc-950">{c.jobs[0] ? <OpenCandidate matchId={c.jobs[0].matchId} candidateId={c.id} className="text-left hover:text-accent hover:underline">{c.name}</OpenCandidate> : c.name}</h2>{c.sources.map((s) => <SourceBadge key={s} source={s} />)}{c.internalDbAt && <Badge tone="green" title={`Added ${new Date(c.internalDbAt).toLocaleDateString()} (cleared L1)`}>In internal database</Badge>}{c.hasResume && <Badge tone="green">Resume saved</Badge>}</div>
                 <p className="text-sm text-zinc-700">{c.headline}</p>
                 {(c.links ?? []).length > 0 && <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">{c.links!.map((l) => l.source === "naukri" && (l.state ?? "ok") !== "ok" ? <span key={l.url} className="text-zinc-500" title="The saved Naukri link has expired. Open the candidate in a job to refresh it.">Naukri link needs refreshing (open the candidate in its job)</span> : <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="font-medium text-accent hover:underline">View profile on {l.source === "linkedin" ? "LinkedIn" : l.source === "naukri" ? "Naukri" : l.source === "github" ? "GitHub" : l.source} ↗</a>)}</p>}
                 <p className="text-xs text-zinc-500">{[c.location, c.experienceYears !== null ? `${c.experienceYears} yrs` : null].filter(Boolean).join(" · ")}</p>

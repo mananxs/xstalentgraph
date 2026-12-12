@@ -15,4 +15,12 @@ next-env.d.ts
 .DS_Store
 npm-debug.log*
 
+# not part of the project
 .archify/
+.agents/
+dist/
+extension/dist/
+extension/node_modules/
+*.zip
+tsconfig.tsbuildinfo
+.env

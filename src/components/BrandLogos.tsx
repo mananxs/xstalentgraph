@@ -37,6 +37,7 @@ export const LinkedInLogo = (props: LogoProps) => <LetterTile color="#0A66C2" {.
 export const IndeedLogo = (props: LogoProps) => <LetterTile color="#2164F3" {...props}>i</LetterTile>;
 export const CutshortLogo = (props: LogoProps) => <LetterTile color="#5B3FD9" {...props}>c</LetterTile>;
 export const NaukriLogo = (props: LogoProps) => <LetterTile color="#4A73F0" {...props}>N</LetterTile>;
+export const ShineLogo = (props: LogoProps) => <LetterTile color="#F26B21" {...props}>S</LetterTile>;
 
 export const INTEGRATION_LOGOS = {
   github: GitHubLogo,
@@ -44,4 +45,5 @@ export const INTEGRATION_LOGOS = {
   cutshort: CutshortLogo,
   indeed: IndeedLogo,
   naukri: NaukriLogo,
+  shine: ShineLogo,
 } as const;

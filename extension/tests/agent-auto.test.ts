@@ -169,18 +169,20 @@ describe("recovering an expired profile link", () => {
 });
 
 describe("Naukri resume downloads", () => {
-  function inbox(match: (body: J) => J) {
+  function inbox(match: (body: J) => J, opts: { fileAccess?: boolean } = {}) {
     const store: J = { config: { baseUrl: "http://platform.test", apiKey: "k" }, activeJob: { id: "11111111-1111-4111-8111-111111111111", title: "J" } };
     const calls: Array<{ path: string; body: any }> = [];
-    const chromeFake: any = { storage: { local: { get: async (k: string) => ({ [k]: store[k] }), set: async (o: J) => void Object.assign(store, o) } }, action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} } };
+    const chromeFake: any = { storage: { local: { get: async (k: string) => ({ [k]: store[k] }), set: async (o: J) => void Object.assign(store, o) } }, action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} }, extension: { isAllowedFileSchemeAccess: async () => opts.fileAccess === true } };
+    const read: string[] = [];
     const fetchFake = (async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("file://")) { read.push(String(url)); return new Response(new Uint8Array([37, 80, 68, 70, 45, 49, 46, 52, 32, 120])); }
       const path = new URL(url).pathname.replace("/api/extension", "");
       if (init?.body instanceof FormData) { calls.push({ path, body: { file: (init.body.get("file") as File).name, jobId: init.body.get("jobId") } }); return Response.json({ resumeScore: 74 }); }
       const body = JSON.parse(String(init?.body));
       calls.push({ path, body });
       return Response.json(path === "/resume-match" ? match(body) : {});
     }) as unknown as typeof fetch;
-    return { box: createResumeInbox({ chrome: chromeFake, fetch: fetchFake }), store, calls };
+    return { box: createResumeInbox({ chrome: chromeFake, fetch: fetchFake }), store, calls, read };
   }
   const cand = (over: J = {}) => ({ candidateId: "cand-1", matchId: "m1", jobId: "22222222-2222-4222-8222-222222222222", jobTitle: "Java Developer", name: "Deepak Chaturvedi", headline: "Dev at X", expYears: 3.4, hasResume: false, resumeScore: null, confidence: "high", reasons: ["same name"], ...over });
 
@@ -203,6 +205,27 @@ describe("Naukri resume downloads", () => {
     assert.equal(done.status, "attached");
     assert.equal(done.attached?.resumeScore, 74);
     assert.deepEqual(t.calls.at(-1), { path: "/candidates/cand-1/resume", body: { file: "Naukri_DeepakChaturvedi[3y_5m].pdf", jobId: "22222222-2222-4222-8222-222222222222" } });
+  });
+  it("reads the downloaded file FROM DISK and attaches a single confident match by itself, when file access is allowed", async () => {
+    const t = inbox((b) => ({ isNaukriResume: true, candidates: b.jobId ? [cand()] : [] }), { fileAccess: true });
+    const item = (await t.box.onDownloaded({ id: 20, filename: "C:\\Users\\hr\\Downloads\\Naukri_DeepakChaturvedi[3y_5m].pdf", mime: "application/pdf" }))!;
+    assert.equal(item.status, "attached");
+    assert.equal(item.attached?.resumeScore, 74);
+    assert.deepEqual(t.read, ["file:///C:/Users/hr/Downloads/Naukri_DeepakChaturvedi%5B3y_5m%5D.pdf"], "the saved file was read from disk");
+    assert.equal(t.calls.at(-1)!.path, "/candidates/cand-1/resume");
+  });
+  it("without file access nothing is read from disk and nothing is attached without the recruiter", async () => {
+    const t = inbox((b) => ({ isNaukriResume: true, candidates: b.jobId ? [cand()] : [] }), { fileAccess: false });
+    const item = (await t.box.onDownloaded({ id: 21, filename: "/d/Naukri_DeepakChaturvedi[3y_5m].pdf" }))!;
+    assert.equal(item.status, "ready");
+    assert.equal(t.read.length, 0);
+    assert.equal(t.calls.filter((c) => c.path.includes("/candidates/")).length, 0);
+  });
+  it("with file access but several possible candidates, it still asks which one", async () => {
+    const t = inbox((b) => ({ isNaukriResume: true, candidates: b.jobId ? [cand(), cand({ candidateId: "cand-2", name: "Deepak C" })] : [] }), { fileAccess: true });
+    const item = (await t.box.onDownloaded({ id: 22, filename: "/d/Naukri_DeepakChaturvedi[3y_5m].pdf" }))!;
+    assert.equal(item.status, "ready");
+    assert.equal(t.read.length, 0);
   });
   it("falls back to all jobs when the active job has no such candidate, and says so when there is none", async () => {
     const t = inbox((b) => ({ isNaukriResume: true, candidates: b.jobId ? [] : [cand({ confidence: "possible" })] }));

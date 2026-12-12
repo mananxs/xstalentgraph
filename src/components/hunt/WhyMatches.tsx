@@ -5,7 +5,7 @@ import { hunt, type DimensionResult, type EvaluationMeta, type EvidenceItem, typ
 import { toMessage } from "@/lib/api";
 import { Badge, Button, inputClass, Notice, ProgressBar, Skeleton } from "./ui";
 
-const LABEL: Record<string, string> = {
+export const LABEL: Record<string, string> = {
   skills: "Technical skills / core competencies", experience: "Relevant experience & domain", responsibilities: "Role & responsibility alignment", projects: "Project experience & practical exposure",
   education: "Education & certifications", tools: "Tools, technologies & platforms", softskills: "Communication, leadership & soft skills",
   compensation: "Compensation (flag)", availability: "Notice period (flag)", location: "Location (flag)",
