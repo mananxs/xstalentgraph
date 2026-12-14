@@ -73,6 +73,11 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   ok(await page.$eval("#booleanKeywordsSearch", (e) => e.checked), "the KEYWORD Boolean switch is turned on", JSON.stringify(repR4.fields));
   ok(!(await page.$eval("#booleanDesignationsSearch", (e) => e.checked)), "the Designation Boolean switch is left alone");
   ok((await page.$eval('[name="boolKeywords"]', (e) => e.value)) === '"Core Java" AND "Spring Boot"', "query typed into input[name=boolKeywords]");
+  const repR5 = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "Java", locations: ["Jaipur"], maxSalary: 15, useBoolean: true } });
+  ok(!(await page.$eval("#prefLocCheckbox", (e) => e.checked)), "Resdex: 'prefer to relocate' switched off, only people currently in the city", JSON.stringify(repR5.fields));
+  ok(!(await page.$eval("#include-candidate-ctc", (e) => e.checked)), "Resdex: 'did not mention their current salary' stays off when a salary limit is set");
+  await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "Java", locations: ["Jaipur"], maxSalary: 15, includeRelocating: true, includeNoSalary: true, useBoolean: true } });
+  ok((await page.$eval("#prefLocCheckbox", (e) => e.checked)) && (await page.$eval("#include-candidate-ctc", (e) => e.checked)), "Resdex: both are switched on when the recruiter asked for them");
 
   console.log(`\n${pass} passed, ${fail} failed`);
   await browser.close(); srv.close(); process.exit(fail ? 1 : 0);

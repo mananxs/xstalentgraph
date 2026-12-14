@@ -40,6 +40,9 @@ const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minE
   const v = ver.fields;
   console.log(Object.entries(v).map(([k, x]) => `${x.status}:${k}`).join(" "));
   ok(["anyKeywords", "keywords", "excludeKeywords", "designation", "location", "minExp", "maxExp", "maxSalary", "notice", "boolean"].every((k) => v[k]?.status === "applied"), "every filter is read back from Shine's form as applied", JSON.stringify(v));
+  // who is returned: relocators and zero-salary people are switched OFF (a location / salary limit must mean something), unless asked for
+  ok(!(await page.$eval("#checkbox-id_prefered_location", (e) => e.checked)) && !(await page.$eval("#checkbox-01", (e) => e.checked)), "'prefer to relocate' and 'zero salary' are switched off");
+  ok(v.relocate?.status === "applied" && v.noSalary?.status === "applied", "and read back as applied", JSON.stringify([v.relocate, v.noSalary]));
   const sub = await send({ type: "AGENT_SUBMIT_SEARCH" });
   await page.waitForTimeout(300);
   ok(sub.ok && (await page.evaluate(() => window.__clicked)) === 1, "Search Candidates pressed exactly once");
@@ -48,6 +51,10 @@ const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minE
   await load("/form");
   const empty = await send({ type: "AGENT_VERIFY_FILTERS", fill: PLAN, filled: {} });
   ok(empty.fields.anyKeywords.status === "failed" && empty.fields.location.status === "failed", "nothing typed = failed, never 'applied'");
+
+  await load("/form");
+  await send({ type: "FILL_RESDEX_SEARCH", fields: { ...PLAN, includeRelocating: true, includeNoSalary: true } });
+  ok((await page.$eval("#checkbox-id_prefered_location", (e) => e.checked)) && (await page.$eval("#checkbox-01", (e) => e.checked)), "they stay on when the recruiter asked to include them");
 
   // Shine's tag widget refusing synthetic Enter: the form's own field is set, but it is reported as "attention", never "applied"
   await load("/form?nochip");

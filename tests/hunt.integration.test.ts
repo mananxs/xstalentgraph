@@ -670,4 +670,23 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     // another HR never sees it
     assert.ok(!((await hr2("/api/notifications")).body.notifications as J[]).some((x) => x.id === n.id));
   });
+
+  it("an HR's own budget survives automatic sourcing; 'Rebuild from JD' starts over; fresher jobs search 0-1 years", async () => {
+    await agent.call("/agent/heartbeat", { deviceId: "device-test-0001", version: "2.9.0", naukri: { state: "signed_in" }, shine: { state: "signed_in" } });
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Sales Intern", description: "Budget 12-15 LPA. Fresher friendly.", requiredSkills: ["Communication"], preferredSkills: [], languages: [], locations: ["Jaipur"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: null, seniority: null, workMode: null, employmentType: null } });
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+    const id = t.body.task.id as string;
+    assert.deepEqual([t.body.task.filters.minExp, t.body.task.filters.maxExp, t.body.task.filters.maxSalary], [0, 1, 15], "intern: 0-1 years, JD budget");
+    assert.deepEqual([t.body.task.filters.includeRelocating, t.body.task.filters.includeNoSalary], [false, false]);
+    const edited = { ...t.body.task.filters, maxSalary: 10 };
+    assert.equal((await hr(`/api/hunt/tasks/${id}`, { method: "PATCH", json: { filters: edited } })).status, 200);
+    assert.equal((await hr(`/api/hunt/tasks/${id}/auto`, { method: "POST", json: {} })).status, 202);
+    const hb = await agent.call("/agent/heartbeat", { deviceId: "device-test-0001", version: "2.9.0", naukri: { state: "signed_in" } });
+    const cmd = (hb.body.commands as J[]).find((c) => c.taskId === id && c.type === "apply_filters");
+    assert.equal(cmd?.payload.filters.maxSalary, 10, "the HR's own limit is what the extension is told");
+    assert.equal(cmd?.payload.filters.includeRelocating, false);
+    const back = await hr(`/api/hunt/tasks/${id}`, { method: "PATCH", json: { fromJob: true } });
+    assert.equal(back.body.task.filters.maxSalary, 15, "rebuilt from the JD");
+  });
 });

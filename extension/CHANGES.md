@@ -1,3 +1,7 @@
+## 2.9.1
+- Naukri and Shine: the search now sets the two "who is returned" checkboxes itself and reads them back: "include candidates who prefer to relocate" (off by default: only people living in the chosen city) and "include candidates who did not mention their salary / zero salary" (off whenever a salary limit is set, so a budget really limits everyone returned).
+- Fresher / intern jobs search 0-1 years (trainee / graduate 0-2).
+
 ## 2.9.0
 - Resumes: when you allow the extension to read local files (chrome://extensions -> XS-Hunt -> "Allow access to file URLs", one time), the downloaded Naukri resume is read from disk by itself. A single confident match (name and experience) is attached and scored at once; otherwise one tap, no dragging. Without that switch nothing changes (drag, choose, or fetch again), and the panel shows how to turn it on.
 

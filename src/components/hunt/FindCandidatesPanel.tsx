@@ -135,6 +135,11 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
     await hunt.saveTask(task.id, { filters, limits });
     setDirty(false);
   });
+  const rebuildFilters = () => run("rebuild", async () => {
+    if (!task) return;
+    const r = await hunt.rebuildFilters(task.id);
+    setTask(r.task); setFilters(r.task.filters); setLimits(r.task.limits); setDirty(false);
+  });
   const applyFilters = () => run("apply", async () => {
     if (!task || !filters || !limits) return;
     if (dirty) { await hunt.saveTask(task.id, { filters, limits }); setDirty(false); }
@@ -268,9 +273,14 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                   {site !== "shine" && <Field label="Expected CTC min (LPA)" status={statusOf("expectedMinSalary")} unmapped><input className={inputClass} inputMode="decimal" disabled={!canEdit} value={filters.expectedMinSalary ?? ""} onChange={(e) => set("expectedMinSalary", num(e.target.value))} aria-label="Minimum expected CTC" /></Field>}
                   {site !== "shine" && <Field label="Expected CTC max (LPA)" status={statusOf("expectedMaxSalary")} unmapped><input className={inputClass} inputMode="decimal" disabled={!canEdit} value={filters.expectedMaxSalary ?? ""} onChange={(e) => set("expectedMaxSalary", num(e.target.value))} aria-label="Maximum expected CTC" /></Field>}
                 </div>
+                <div className="grid gap-1.5 rounded-lg bg-zinc-50 p-3 text-xs text-zinc-700 sm:grid-cols-2">
+                  <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={filters.includeRelocating} disabled={!canEdit} onChange={(e) => set("includeRelocating", e.target.checked)} /> <span>Include people who only <b>prefer to relocate</b> to these locations <span className="text-zinc-500">(off: only people living there now)</span></span></label>
+                  <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={filters.includeNoSalary} disabled={!canEdit} onChange={(e) => set("includeNoSalary", e.target.checked)} /> <span>Include people who <b>did not state their salary</b> <span className="text-zinc-500">(off: the salary limit applies to everyone returned)</span></span></label>
+                </div>
                 <p className="text-xs text-zinc-500">{site === "shine" ? "Only the filters Shine's form supports are shown. " : <>Fields marked <Badge>Set on Naukri</Badge> are kept here for your reference, but this extension version cannot type them into Resdex, so they are reported as Unsupported. </>}Nothing is shown as applied until the extension has read the value back from {siteName}.</p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button onClick={() => void saveFilters()} disabled={!canEdit || !dirty} loading={busy === "save"}>Save filters</Button>
+                  <Button onClick={() => void rebuildFilters()} disabled={!canEdit || task.sourcingState === "running"} loading={busy === "rebuild"} title="Throw your edits away and build the filters again from the job description (budget, experience, keywords)">Rebuild from JD</Button>
                   <Button variant="primary" onClick={() => void applyFilters()} disabled={!canEdit || !ready || task.sourcingState === "running"} loading={busy === "apply" || waiting === "apply_filters"} title={!ready ? `Needs a connected extension and a signed-in ${siteName} session` : undefined}>Apply Search Filters</Button>
                   {waiting === "apply_filters" && <span className="text-xs text-zinc-600">Waiting for the extension to type the filters and read them back…</span>}
                   {task.filtersAppliedAt && !waiting && <span className="text-xs text-zinc-600">Last applied {ago(task.filtersAppliedAt)}.</span>}

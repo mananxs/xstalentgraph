@@ -43,9 +43,12 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
     if (!job) throw new ApiError(404, "Job not found.");
 
     // Always the CURRENT job description: the query is regenerated, so editing the JD and starting again searches with the new one.
-    const filters = filtersFromPlan(resdexPlan(job));
+    // Filters the HR edited by hand (a budget, experience, ...) are kept; untouched ones follow the JD.
+    const manual = limitsSchema.safeParse(task.limits).data?.manualFilters === true;
+    const filters = manual ? filtersSchema.parse(task.filters) : filtersFromPlan(resdexPlan(job));
     const limits = { ...(task.limits as Record<string, unknown>), auto: true, source };
     await prisma.sourcingTask.update({ where: { id: task.id }, data: { filters: filters as never, limits: limits as never, lastError: null, sourcingState: "idle", filtersAppliedAt: null } });
+    if (manual) await taskEvent(task.id, "filters", "Automatic sourcing uses your edited filters (use Rebuild from JD to start over)");
     const payload = { ...(await jobPayload(task.jobId, recruiter, recruiter.id)), filters: toSearchFill(filtersSchema.parse(filters)), submit: true };
     const command = await queueCommand(task.id, "apply_filters", payload);
     await taskEvent(task.id, "command", `Automatic sourcing on ${site}: asked the extension to fill the search from the JD and run it`);

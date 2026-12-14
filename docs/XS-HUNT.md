@@ -275,3 +275,8 @@ Database: migration `20261211000000_hr_workflow` (idempotent): `job_descriptions
 - **Kanban** shows ten columns that fit the window (no sideways scroll), compact cards, a highlighted drop column, and scrolls by itself near the edges while a card is dragged. "New" candidates appear under Sourced.
 - **Dialogs** keep the cursor in the field: the shared Modal no longer re-focuses when its parent re-renders.
 - **Resume from disk (extension 2.9.0).** With *Allow access to file URLs* on for the extension (one time, chrome://extensions), a downloaded `Naukri_Name[3y_5m].pdf/.docx` is read from the folder Chrome saved it in: a single confident match is attached and scored automatically, otherwise one tap. Without the switch, dragging / choosing the file still works.
+
+## Freshers, relocators and budgets (extension 2.9.1)
+- **Freshers.** A job whose title says intern / fresher / trainee / graduate searches **0-1 years** (trainee / graduate 0-2) on Naukri and Shine; before, the experience filter stayed empty and experienced people came.
+- **Who is returned.** Both sites tick two boxes by default that defeat a location or a budget: *prefer to relocate to the above locations* and *did not mention their salary / zero salary*. The search now sets them itself (off unless you tick **Include people who prefer to relocate / did not state their salary** in the filters) and reads them back; a wrong state is shown as Failed. With a salary limit and "did not state" off, every person returned has a salary that the limit applies to.
+- **Your edits are kept.** Filters you edit by hand (budget, experience ...) are used as they are by *Start automatic sourcing*; before, it rebuilt the filters from the JD and dropped them. **Rebuild from JD** throws the edits away.

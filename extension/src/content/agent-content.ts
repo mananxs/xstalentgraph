@@ -7,6 +7,7 @@
  */
 import type { AgentRun as Run, AgentRunState, FieldStatus, FieldVerdict, SearchFill } from "../shared/types";
 import { cardLink, cleanText, findCards, hashStr } from "./cards";
+import { readBox } from "./checkboxes";
 import { describe, formFields, PILL_HOST_ATTR } from "./formFields";
 import { readSearchState } from "./searchState";
 
@@ -216,6 +217,15 @@ export function verifyFilters(fill: SearchFill, filled: Record<string, "filled" 
     const shown = f?.value ?? val(fieldValue(/education|qualification/));
     verdictFor("education", norm(shown).includes(norm(fill.education ?? "")), shown, fill.education ?? "");
   }
+  // The "include ..." checkboxes: read back from the page. Only a state that matches what was asked is "applied".
+  const boxVerdict = (key: "relocate" | "noSalary", want: boolean, label: string) => {
+    if (filled[key] === "missing") return set(key, "unsupported", "This page has no such checkbox");
+    const now = readBox(key);
+    if (now === null) return set(key, "unsupported", "This page has no such checkbox");
+    now === want ? set(key, "applied", `${label}: ${now ? "included" : "not included"}`) : set(key, "failed", `${label} should be ${want ? "on" : "off"} but the page shows ${now ? "on" : "off"}`);
+  };
+  if (has(fill.locations)) boxVerdict("relocate", fill.includeRelocating === true, "People who prefer to relocate");
+  if ((fill.minSalary !== null && fill.minSalary !== undefined) || (fill.maxSalary !== null && fill.maxSalary !== undefined)) boxVerdict("noSalary", fill.includeNoSalary === true, "People with no stated salary");
   // Filters the extension has no mapping for are reported as such, never as applied.
   for (const [key, label] of Object.entries(UNMAPPED)) if (has((fill as unknown as Record<string, unknown>)[key])) set(key, "unsupported", `${label}: not mapped to the Resdex form in this version. Set it on Naukri manually.`);
   return out;

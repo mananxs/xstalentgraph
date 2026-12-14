@@ -187,10 +187,14 @@ export interface SearchFill {
   maxSalary?: number | null;
   maxNoticeDays?: number | null;
   education?: string;
+  /** Include candidates who only PREFER to relocate to the chosen locations (default false: only people currently there). */
+  includeRelocating?: boolean;
+  /** Include candidates who did not state their salary (default false when a salary limit is set: a limit must mean something). */
+  includeNoSalary?: boolean;
   /** Switch Resdex into Boolean mode first when it has such a toggle (default true). */
   useBoolean?: boolean;
 }
-export type FillKey = "boolean" | "keywords" | "anyKeywords" | "excludeKeywords" | "designation" | "minExp" | "maxExp" | "location" | "minSalary" | "maxSalary" | "notice" | "education";
+export type FillKey = "relocate" | "noSalary" | "boolean" | "keywords" | "anyKeywords" | "excludeKeywords" | "designation" | "minExp" | "maxExp" | "location" | "minSalary" | "maxSalary" | "notice" | "education";
 export interface FillField {
   key: FillKey;
   label: string;

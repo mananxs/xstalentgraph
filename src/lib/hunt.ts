@@ -125,7 +125,7 @@ export interface RubricData { dimensions: RubricDimension[]; custom: Array<{ nam
 export interface SearchFilters {
   boolean: string; useBoolean: boolean; keywords: string[]; anyKeywords: string[]; excludeKeywords: string[]; designation: string[]; previousDesignation: string[];
   minExp: number | null; maxExp: number | null; location: string[]; preferredLocation: string[]; currentCompany: string[]; industry: string[];
-  minSalary: number | null; maxSalary: number | null; expectedMinSalary: number | null; expectedMaxSalary: number | null; notice: number | null; education: string; university: string[];
+  minSalary: number | null; maxSalary: number | null; expectedMinSalary: number | null; expectedMaxSalary: number | null; notice: number | null; education: string; university: string[]; includeRelocating: boolean; includeNoSalary: boolean;
 }
 export type FieldStatus = "applied" | "unsupported" | "failed" | "attention";
 export type RunState = "idle" | "running" | "paused" | "stopped" | "completed";
@@ -162,6 +162,7 @@ export interface DupGroup { confidence: "high" | "possible"; reasons: string[]; 
 
 export const hunt = {
   rescoreResumes: (jobId: string) => send<{ rescored: number; remaining: number; total: number }>("POST", `/api/jobs/${jobId}/rescore-resumes`, {}),
+  rebuildFilters: (taskId: string) => send<{ task: TaskView }>("PATCH", `/api/hunt/tasks/${taskId}`, { fromJob: true }),
   duplicates: (jobId: string) => request<{ groups: DupGroup[] }>(`/api/jobs/${jobId}/duplicates`),
   mergeDuplicates: (jobId: string, keepId: string, dropIds: string[]) => send<{ merged: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "merge", keepId, dropIds }),
   fixNames: (jobId: string) => send<{ fixed: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "fix_names" }),

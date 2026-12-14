@@ -8,6 +8,7 @@
  * service worker drives both the same way. Run state lives in chrome.storage.local under "agent.run" and survives Shine's full page loads.
  */
 import { placeNames } from "../shared/locations";
+import { readBox, setBox } from "./checkboxes";
 import { decideShineSession, readShineContext, shineNextPageUrl, type ShineCard, type ShineSession } from "../shared/shine";
 import type { AgentRun as Run, FieldStatus, FieldVerdict, FillField, FillKey, SearchFill } from "../shared/types";
 
@@ -257,6 +258,14 @@ export async function fillShine(f: SearchFill): Promise<{ ok: boolean; error?: s
     const v = sel ? selectOption(sel, (o) => label.test(txt(o.textContent))) : null;
     done("notice", "Notice period", v ? "filled" : "missing", v ?? "no such option");
   }
+  if (f.locations.length) {
+    const r = await setBox("relocate", f.includeRelocating === true);
+    done("relocate", "Include people who prefer to relocate", r.found ? (r.ok ? "filled" : "manual") : "missing", r.found ? (f.includeRelocating ? "included" : "only people currently there") : "checkbox not found");
+  }
+  if (f.maxSalary !== null && f.maxSalary !== undefined) {
+    const r = await setBox("noSalary", f.includeNoSalary === true);
+    done("noSalary", "Include people with zero salary", r.found ? (r.ok ? "filled" : "manual") : "missing", r.found ? (f.includeNoSalary ? "included" : "only people who state a salary") : "checkbox not found");
+  }
   if (f.education) done("education", "Education", "missing", "not mapped to Shine's degree picker in this version");
   if (f.minSalary !== null && f.minSalary !== undefined && f.minSalary > 0) done("minSalary", "Min salary", "missing", "not mapped in this version");
   return { ok: true, filled, fields, notes: [] };
@@ -304,6 +313,14 @@ export function verifyShine(fill: SearchFill, claimed: Record<string, string> = 
   if (fill.maxExp !== null && fill.maxExp !== undefined) verdict("maxExp", new RegExp(`^${Math.ceil(fill.maxExp)}\\s*Yrs?`, "i").test(selText("id_max_experience")), selText("id_max_experience"), String(fill.maxExp));
   if (fill.maxSalary !== null && fill.maxSalary !== undefined) verdict("maxSalary", /Lakh|Crore/i.test(selText("id_max_salary")), selText("id_max_salary"), `${fill.maxSalary} LPA`);
   if (fill.maxNoticeDays !== null && fill.maxNoticeDays !== undefined) verdict("notice", !!selText("id_notice_period") && !/^any$/i.test(selText("id_notice_period")), selText("id_notice_period"), `<= ${fill.maxNoticeDays} days`);
+  const box = (key: "relocate" | "noSalary", want: boolean, label: string) => {
+    if (claimed[key] === "missing") return set(key, "unsupported", "This Shine form has no such checkbox");
+    const now = readBox(key);
+    if (now === null) return set(key, "unsupported", "This Shine form has no such checkbox");
+    now === want ? set(key, "applied", `${label}: ${now ? "included" : "not included"}`) : set(key, "failed", `${label} should be ${want ? "on" : "off"} but Shine shows ${now ? "on" : "off"}`);
+  };
+  if (fill.locations.length) box("relocate", fill.includeRelocating === true, "People who prefer to relocate");
+  if (fill.maxSalary !== null && fill.maxSalary !== undefined) box("noSalary", fill.includeNoSalary === true, "People with zero salary");
   if (fill.education) set("education", "unsupported", "Education: not mapped to Shine's degree picker in this version. Set it on Shine manually.");
   return out;
 }

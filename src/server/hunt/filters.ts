@@ -36,6 +36,10 @@ export const filtersSchema = z.object({
   notice: z.number().int().min(0).max(180).nullable().default(null),
   education: z.string().trim().max(120).default(""),
   university: list,
+  /** Include people who only PREFER to relocate to the chosen locations (off = only people currently there). */
+  includeRelocating: z.boolean().default(false),
+  /** Include people who did not state their salary (off = only people the salary limit really applies to). */
+  includeNoSalary: z.boolean().default(false),
 });
 export type SearchFilters = z.infer<typeof filtersSchema>;
 
@@ -49,6 +53,8 @@ export const limitsSchema = z.object({
   auto: z.boolean().default(false),
   /** Which site this run reads: the recruiter's signed-in Resdex (Naukri) or Shine Recruiter session. */
   source: z.enum(["naukri", "shine"]).default("naukri"),
+  /** The HR edited the filters by hand: automatic sourcing keeps them instead of rebuilding them from the JD (which would drop their edits). */
+  manualFilters: z.boolean().default(false),
 });
 export type TaskLimits = z.infer<typeof limitsSchema>;
 
@@ -85,6 +91,8 @@ export function toSearchFill(f: SearchFilters) {
     maxSalary: f.maxSalary,
     maxNoticeDays: f.notice,
     education: f.education,
+    includeRelocating: f.includeRelocating,
+    includeNoSalary: f.includeNoSalary,
   };
 }
 

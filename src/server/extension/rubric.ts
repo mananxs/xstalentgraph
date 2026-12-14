@@ -23,11 +23,15 @@ export function rubricHash(job: JobDetails, rubricVersion = 0): string {
   return createHash("sha1").update(JSON.stringify(basis)).digest("hex").slice(0, 16);
 }
 
+/** Interns, trainees, freshers, graduates: people with no (or almost no) experience. */
+export const isEntryLevelJob = (job: Pick<JobDetails, "title" | "seniority">): boolean => /\b(intern(?:ship)?s?|trainee|fresher|freshers|graduate|entry[- ]level|apprentice|campus)\b/i.test(`${job.seniority ?? ""} ${job.title}`);
+
 export function resdexPlan(job: JobDetails): ResdexPlan {
   const required = unique([...job.requiredSkills, ...job.languages]);
   const all = required.slice(0, 3);
   const any = unique([...required.slice(3), ...job.preferredSkills]).slice(0, 6);
   const years = job.experienceYears && job.experienceYears > 0 ? Math.round(job.experienceYears) : null;
+  const entry = isEntryLevelJob(job);
   let query = all.map(term).join(" AND ");
   if (any.length > 0) query += `${query ? " AND " : ""}(${any.map(term).join(" OR ")})`;
   return {
@@ -36,8 +40,9 @@ export function resdexPlan(job: JobDetails): ResdexPlan {
     anyKeywords: any,
     excludeKeywords: [],
     designations: [job.title],
-    minExp: years,
-    maxExp: years === null ? null : years + 4,
+    // A fresher / intern job searches 0-1 years (trainee / graduate: 0-2). Without this the experience filter stayed empty and experienced people came.
+    minExp: entry ? 0 : years,
+    maxExp: entry ? (/\b(trainee|graduate|apprentice)\b/i.test(`${job.seniority ?? ""} ${job.title}`) ? 2 : 1) : years === null ? null : years + 4,
     // The JD's own budget and notice limit, when it states them. A budget of 12-15 LPA never sources people already paid far above it.
     minSalary: null,
     maxSalary: readBudget(job.description ?? "").maxLpa,

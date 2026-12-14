@@ -4,7 +4,9 @@ import { ApiError } from "@/server/api/http";
 import { uuidSchema } from "@/server/api/guards";
 import { prisma } from "@/server/db";
 import { requireRecruiter, requireWriter } from "@/server/auth";
-import { filtersSchema, limitsSchema } from "@/server/hunt/filters";
+import { filtersFromPlan, filtersSchema, limitsSchema } from "@/server/hunt/filters";
+import { resdexPlan } from "@/server/extension/rubric";
+import { findJobInOrganization } from "@/server/repositories/jobRepository";
 import { huntRoute } from "@/server/hunt/route";
 import { taskEvent, taskView } from "@/server/hunt/tasks";
 import type { Prisma } from "@prisma/client";
@@ -22,7 +24,7 @@ export async function GET(_r: Request, context: Ctx): Promise<Response> {
   });
 }
 
-const patch = z.object({ filters: z.unknown().optional(), limits: z.unknown().optional() });
+const patch = z.object({ filters: z.unknown().optional(), limits: z.unknown().optional(), /** Throw the edits away and rebuild the filters from the job description. */ fromJob: z.boolean().optional() });
 
 /** PATCH /api/hunt/tasks/:taskId - save reviewed filters / limits. Changing filters invalidates "applied" until they are applied again. */
 export async function PATCH(request: Request, context: Ctx): Promise<Response> {
@@ -35,11 +37,19 @@ export async function PATCH(request: Request, context: Ctx): Promise<Response> {
     if (task.sourcingState === "running") throw new ApiError(409, "Pause or stop sourcing before changing filters.");
     const data: Prisma.SourcingTaskUpdateInput = {};
     if (input.filters !== undefined) Object.assign(data, { filters: filtersSchema.parse(input.filters) as unknown as Prisma.InputJsonValue, filterReport: {}, filtersAppliedAt: null });
-    if (input.limits !== undefined) {
+    const kept = limitsSchema.safeParse(task.limits).data;
+    let manual = kept?.manualFilters ?? false;
+    if (input.filters !== undefined) manual = true; // edited by hand: automatic sourcing must keep them
+    if (input.fromJob) {
+      const job = await findJobInOrganization(task.jobId, recruiter.organizationId, recruiter);
+      if (!job) throw new ApiError(404, "Job not found.");
+      Object.assign(data, { filters: filtersFromPlan(resdexPlan(job)) as unknown as Prisma.InputJsonValue, filterReport: {}, filtersAppliedAt: null });
+      manual = false;
+    }
+    if (input.limits !== undefined || manual !== (kept?.manualFilters ?? false)) {
       // The chosen site is kept unless the request names one: a stale browser tab must never switch a Shine task back to Naukri.
-      const asked = (input.limits ?? {}) as Record<string, unknown>;
-      const keep = limitsSchema.safeParse(task.limits).data?.source;
-      data.limits = limitsSchema.parse({ ...asked, source: asked.source ?? keep }) as unknown as Prisma.InputJsonValue;
+      const asked = (input.limits ?? task.limits ?? {}) as Record<string, unknown>;
+      data.limits = limitsSchema.parse({ ...asked, source: asked.source ?? kept?.source, manualFilters: manual }) as unknown as Prisma.InputJsonValue;
     }
     await prisma.sourcingTask.update({ where: { id }, data });
     await taskEvent(id, "filters", input.filters !== undefined ? "Filters edited (not applied on Naukri yet)" : "Limits edited");

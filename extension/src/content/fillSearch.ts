@@ -9,6 +9,7 @@
  */
 import { placeNames } from "../shared/locations";
 import type { FillField, FillKey, FillReport, SearchFill } from "../shared/types";
+import { setBox } from "./checkboxes";
 import { describe, formFields, PILL_HOST_ATTR, setValue, type Field } from "./formFields";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -18,7 +19,7 @@ const EXP = /exp|year|yrs/;
 const NOT_EXP = /salary|ctc|lac|lakh|notice|keyword|skill|location|city|designation/;
 const NOT_KW = /location|city|cities|\bexp|experience|salary|ctc|lac|lakh|notice|company|employer|institute|college|designation|education|qualification|\bage\b/;
 
-const ALL_KEYS: FillKey[] = ["boolean", "keywords", "anyKeywords", "excludeKeywords", "designation", "minExp", "maxExp", "location", "minSalary", "maxSalary", "notice", "education"];
+const ALL_KEYS: FillKey[] = ["relocate", "noSalary", "boolean", "keywords", "anyKeywords", "excludeKeywords", "designation", "minExp", "maxExp", "location", "minSalary", "maxSalary", "notice", "education"];
 
 /* ───────── toggles (Boolean switch, option rows) ───────── */
 
@@ -193,6 +194,8 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
     anyKeywords: input.anyKeywords ?? [],
     excludeKeywords: input.excludeKeywords ?? [],
     designations: input.designations ?? [],
+    includeRelocating: input.includeRelocating === true,
+    includeNoSalary: input.includeNoSalary === true,
     minSalary: input.minSalary ?? null,
     maxSalary: input.maxSalary ?? null,
     maxNoticeDays: input.maxNoticeDays ?? null,
@@ -292,6 +295,16 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
       rep.filled.location = true;
       if (f.locations.length > 1) rep.notes.push(`Location: typed "${f.locations[0]}" — add ${f.locations.slice(1).join(", ")} from the Resdex suggestions.`);
     } else done("location", "Location", "missing", f.locations.join(", "));
+  }
+
+  /* 3b. who is returned: people only willing to relocate, people with no stated salary */
+  if (f.locations.length) {
+    const r = await setBox("relocate", f.includeRelocating === true);
+    done("relocate", "Include people who prefer to relocate", r.found ? (r.ok ? "filled" : "manual") : "missing", r.found ? (f.includeRelocating ? "included" : "only people currently there") : "checkbox not found on this page");
+  }
+  if (f.maxSalary !== null || f.minSalary !== null) {
+    const r = await setBox("noSalary", f.includeNoSalary === true);
+    done("noSalary", "Include people with no stated salary", r.found ? (r.ok ? "filled" : "manual") : "missing", r.found ? (f.includeNoSalary ? "included" : "only people who state a salary") : "checkbox not found on this page");
   }
 
   /* 4. designation */
