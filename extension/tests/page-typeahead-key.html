@@ -1,0 +1,15 @@
+<!doctype html><html><body>
+<h1>Search candidates</h1>
+<label>Current location of candidate<br><input id="loc" placeholder="Add location" autocomplete="off"></label>
+<div id="chips"></div>
+<div id="sug" style="width:300px"></div>
+<script>
+// Suggestions are plain spans (no list item, no role) and only the keyboard takes one: ArrowDown highlights the first, Enter commits it.
+const loc = document.getElementById("loc"), sug = document.getElementById("sug");
+let first = "", armed = false;
+loc.addEventListener("input", () => { first = loc.value ? loc.value + ", Rajasthan" : ""; armed = false; sug.innerHTML = first ? "<span>" + first + "</span>" : ""; });
+loc.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && first) armed = true;
+  if (e.key === "Enter" && armed) { document.getElementById("chips").textContent += "[" + first + "]"; loc.value = ""; sug.innerHTML = ""; first = ""; armed = false; }
+});
+</script></body></html>

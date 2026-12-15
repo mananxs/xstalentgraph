@@ -45,7 +45,7 @@ export function resdexPlan(job: JobDetails): ResdexPlan {
     maxExp: entry ? (/\b(trainee|graduate|apprentice)\b/i.test(`${job.seniority ?? ""} ${job.title}`) ? 2 : 1) : years === null ? null : years + 4,
     // The JD's own budget and notice limit, when it states them. A budget of 12-15 LPA never sources people already paid far above it.
     minSalary: null,
-    maxSalary: readBudget(job.description ?? "").maxLpa,
+    maxSalary: job.budgetMaxLpa ?? readBudget(`${job.title}\n${job.description ?? ""}`).maxLpa,
     maxNoticeDays: readJdConstraints(job.description ?? "").maxNoticeDays,
     locations: job.locations.slice(0, 5),
     education: "",

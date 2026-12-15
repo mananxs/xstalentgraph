@@ -22,7 +22,12 @@ describe("search plan for fresher / intern jobs", () => {
     const p = resdexPlan(job("Backend Developer", { description: "CTC 12-15 LPA. Notice 30 days." }));
     const fill = toSearchFill(filtersFromPlan(p));
     assert.equal(fill.maxSalary, 15);
-    assert.equal(fill.includeRelocating, false);
+    assert.equal(fill.includeRelocating, true);
     assert.equal(fill.includeNoSalary, false);
+  });
+  it("the budget set on the job wins over the JD text", () => {
+    const p = resdexPlan(job("Backend Developer", { description: "CTC 12-15 LPA.", budgetMaxLpa: 20, budgetMinLpa: 10 }));
+    assert.equal(p.maxSalary, 20);
+    assert.equal(resdexPlan(job("Backend Developer", { description: "No budget stated." })).maxSalary, null, "nothing is invented when neither exists");
   });
 });

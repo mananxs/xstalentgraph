@@ -158,26 +158,41 @@ async function fillNotice(maxDays: number): Promise<{ status: FillField["status"
  * Resdex's location box is a typeahead: the typed text is only a query until a suggestion is CLICKED. This picks the first suggestion (below the box) that
  * is the same place as what was typed (Bangalore = Bengaluru), never "Bangalore Rural" for "Bangalore", and does nothing when no list shows up.
  */
-export async function commitSuggestion(input: Field, typed: string): Promise<string | null> {
+export async function commitSuggestion(input: Field, typed: string, attempts = 8): Promise<string | null> {
+  // A place the dataset does not know ("Loni", "Anywhere in India", "Greater Noida") is matched on its own folded text: the option must BE that word.
+  const own = typed.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
   const names = placeNames(typed);
+  if (!names.length && own) names.push(own);
   if (!names.length) return null;
   const box = input.getBoundingClientRect();
   const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     await sleep(250);
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"],li,[class*="suggest" i] div,[class*="option" i]')].filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 20 && r.height > 8 && r.top >= box.bottom - 6 && r.top <= box.bottom + 420 && r.left < box.right && r.right > box.left && !el.closest(`[${PILL_HOST_ATTR}]`) && txt(el.textContent).length < 90 && el.children.length < 4;
     });
     // the city part before the first comma must BE the place (exact), so "Bangalore Rural" never stands in for "Bangalore"
-    const hit = options.find((el) => names.includes(fold(txt(el.textContent).split(",")[0] ?? "")));
+    // The option that IS what was typed wins ("Noida" before "Greater Noida"); a synonym ("Bangalore" for "Bengaluru") is the fallback.
+    const hit = options.find((el) => fold(txt(el.textContent).split(",")[0] ?? "") === own) ?? options.find((el) => names.includes(fold(txt(el.textContent).split(",")[0] ?? "")));
     if (hit) {
       const label = txt(hit.textContent);
-      hit.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      // The full pointer sequence a person produces: some suggestors listen for pointerdown / mouseup, not only click.
+      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
       hit.click();
-      await sleep(150);
+      await sleep(200);
       return label;
     }
+  }
+  // No suggestion could be clicked: take the first one with the keyboard, the way a person would. Counted as chosen only when the box emptied
+  // itself afterwards (the suggestor clears the typed text once a place is taken), so a box that merely kept the text is still reported as missed.
+  if (typed && input.value === typed) {
+    const key = (type: string, k: string) => input.dispatchEvent(new KeyboardEvent(type, { key: k, code: k, bubbles: true, cancelable: true }));
+    key("keydown", "ArrowDown"); key("keyup", "ArrowDown");
+    await sleep(200);
+    key("keydown", "Enter"); key("keyup", "Enter");
+    await sleep(350);
+    if (input.value === "") return typed;
   }
   return null;
 }
@@ -288,13 +303,28 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
 
   /* 3. location (Resdex's location boxes are typeaheads: the first value is typed, the rest are listed for the recruiter) */
   if (f.locations.length) {
-    const locEl = pick((d, el) => /current\s*location|location|city|cities/.test(d) && !(el instanceof HTMLSelectElement && el.options.length > 60), /keyword|skill|designation|preferred|relocat/) ?? pick((d) => /preferred\s*location|location|city/.test(d), /keyword|skill|designation/);
-    if (locEl && setValue(locEl, f.locations[0])) {
-      const picked = await commitSuggestion(locEl, f.locations[0]);
-      done("location", "Location", f.locations.length > 1 || !picked ? "manual" : "filled", picked ? `chose "${picked}"` : `typed "${f.locations[0]}", pick it from the Resdex suggestions`);
-      rep.filled.location = true;
-      if (f.locations.length > 1) rep.notes.push(`Location: typed "${f.locations[0]}" — add ${f.locations.slice(1).join(", ")} from the Resdex suggestions.`);
-    } else done("location", "Location", "missing", f.locations.join(", "));
+    const locEl = pick((d, el) => /current\s*location|location|city|cities/.test(d) && !(el instanceof HTMLSelectElement && el.options.length > 60), /keyword|skill|designation|preferred|relocat/) ?? pick((d) => /location|city/.test(d), /keyword|skill|designation|preferred|relocat/);
+    if (!locEl) done("location", "Location", "missing", f.locations.join(", "));
+    else {
+      // Every wanted place is added, one after the other (the box keeps a chip per place and stays ready for the next one).
+      const chosen: string[] = [];
+      const missed: string[] = [];
+      const wanted = [...new Set(f.locations.map((l) => l.trim()).filter(Boolean))].slice(0, 15);
+      for (const place of wanted) {
+        // A plain box (no suggestion list, no chips) holds ONE place: the first stays typed, the rest are left for the recruiter.
+        if (chosen.length === 0 && missed.length > 0) { missed.push(place); continue; }
+        const box = locEl.isConnected ? locEl : (formFields().map((x) => x.el).find((e) => e.getAttribute("name") === "locations") ?? locEl);
+        box.focus();
+        if (setValue(box, place)) {
+          const picked = await commitSuggestion(box, place, missed.length ? 3 : 8); // after a miss the page is probably not listing suggestions: do not wait as long
+          picked ? chosen.push(picked) : missed.push(place);
+        } else missed.push(place);
+        await sleep(150);
+      }
+      rep.filled.location = chosen.length > 0;
+      done("location", "Location", missed.length === 0 ? "filled" : "manual", chosen.length ? `chose ${chosen.map((c) => `"${c}"`).join(", ")}${missed.length ? `; pick ${missed.join(", ")} yourself (no exact suggestion)` : ""}` : `typed "${wanted[0]}", pick it from the Resdex suggestions`);
+      if (missed.length) rep.notes.push(`Location: could not pick ${missed.join(", ")} from the suggestion list.`);
+    }
   }
 
   /* 3b. who is returned: people only willing to relocate, people with no stated salary */

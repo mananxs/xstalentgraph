@@ -8,6 +8,7 @@
 import type { AgentRun as Run, AgentRunState, FieldStatus, FieldVerdict, SearchFill } from "../shared/types";
 import { cardLink, cleanText, findCards, hashStr } from "./cards";
 import { readBox } from "./checkboxes";
+import { placeNames } from "../shared/locations";
 import { describe, formFields, PILL_HOST_ATTR } from "./formFields";
 import { readSearchState } from "./searchState";
 
@@ -201,8 +202,10 @@ export function verifyFilters(fill: SearchFill, filled: Record<string, "filled" 
   if (fill.minExp !== null && fill.minExp !== undefined) verdictFor("minExp", live.minExp === fill.minExp, String(live.minExp ?? ""), String(fill.minExp));
   if (fill.maxExp !== null && fill.maxExp !== undefined) verdictFor("maxExp", live.maxExp === fill.maxExp, String(live.maxExp ?? ""), String(fill.maxExp));
   if (has(fill.locations)) {
-    const first = (fill.locations ?? [])[0] ?? "";
-    verdictFor("location", norm(live.location).includes(norm(first)), live.location, first);
+    // Every requested place must be among the chips Naukri shows (Bangalore = Bengaluru).
+    const shownFold = ` ${live.location.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ")} `;
+    const missing = (fill.locations ?? []).filter((p) => !placeNames(p).some((n) => shownFold.includes(` ${n} `)));
+    verdictFor("location", missing.length === 0, live.location, missing.length ? `${(fill.locations ?? []).join(", ")} (missing: ${missing.join(", ")})` : (fill.locations ?? []).join(", "));
   }
   if (fill.minSalary !== null && fill.minSalary !== undefined) verdictFor("minSalary", live.minSalary === fill.minSalary, String(live.minSalary ?? ""), String(fill.minSalary));
   if (fill.maxSalary !== null && fill.maxSalary !== undefined) verdictFor("maxSalary", live.maxSalary === fill.maxSalary, String(live.maxSalary ?? ""), String(fill.maxSalary));
@@ -370,6 +373,12 @@ if (!window.__xsHuntAgent) {
       case "AGENT_READ_CARDS":
         sendResponse({ ok: true, cards: readCardsNow(), page: currentPageNumber(), hasNext: !!findNextControl() });
         break;
+      case "AGENT_READ_CRITERIA": {
+        // The line Naukri prints above the results: what it REALLY searched for (keywords, places, salary, experience).
+        const el = document.querySelector(".search-cri-text-wrap .key-skills, h1.top-band-header .key-skills, .key-skills");
+        sendResponse({ ok: true, text: txt(el?.textContent) });
+        break;
+      }
       case "AGENT_VERIFY_FILTERS":
         sendResponse({ ok: true, fields: verifyFilters(msg.fill as SearchFill, (msg.filled as Record<string, "filled" | "manual" | "missing">) ?? {}) });
         break;

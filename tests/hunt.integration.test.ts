@@ -32,9 +32,9 @@ async function ext(email: string, password: string) {
 
 const card = (name: string, years: string, ctc: string, city: string, role: string, skills: string, extra = "") => `${name}\n${years}\n${ctc}\n${city}\nCurrent\n${role}\nKey skills\n${skills}${extra}`;
 const SANTHOSH = card("Santhosh Kumar", "7y 0m", "₹ 12 Lacs", "Hyderabad", "DevOps Engineer at Aptly Tech", "Kubernetes | Terraform | AWS | Go | Linux", "\nEducation\nB.Tech Computer Science\nNotice period: 30 days");
-const VIBHUTI = card("Vibhuti Goel", "10y 0m", "₹ 0", "Noida", "Technical Solution Manager at Coralogix", "Observability | Sales | Presentation");
+const VIBHUTI = card("Vibhuti Goel", "10y 0m", "₹ 0", "Noida", "Technical Solution Manager at Coralogix", "Observability | Sales | Presentation", "\nPref. locations\nHyderabad");
 const POOJA = card("Pooja Jaiswar", "6y 2m", "₹ 18 Lacs", "Hyderabad", "Consulting Engineer at Capgemini", "Go | Kubernetes | AWS");
-const POOJA2 = card("Pooja Jaiswar", "6y 0m", "₹ 20 Lacs", "Pune", "Cloud Engineer at Ola", "Go | AWS");
+const POOJA2 = card("Pooja Jaiswar", "6y 0m", "₹ 20 Lacs", "Pune", "Cloud Engineer at Ola", "Go | AWS", "\nPref. locations\nHyderabad");
 
 describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
   let hr: Awaited<ReturnType<typeof web>>, hr2: Awaited<ReturnType<typeof web>>, outsider: Awaited<ReturnType<typeof web>>;
@@ -648,6 +648,26 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.equal(cap.body.outOfBudget, 1);
   });
 
+  it("location is the main rule: only people living in OR preferring a searched place are stored", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Jaipur Role", description: "Go and AWS. Jaipur.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Jaipur"], seniority: "Senior", employmentType: "Full-time" } });
+    assert.equal(job.status, 201, JSON.stringify(job.body));
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+    assert.deepEqual(t.body.task.filters.location, ["Jaipur"]);
+    assert.equal(t.body.task.filters.includeRelocating, true, "people who prefer the place are included by default");
+    const tid = t.body.task.id as string;
+    const cap = await agent.call("/agent/capture", { taskId: tid, page: 1, cards: [
+      { position: 0, rawText: card("Mohan Lal", "6y 0m", "₹ 12 Lacs", "Jaipur", "SRE at Zoho", "Go | AWS") },
+      { position: 1, rawText: card("Nisha Rao", "6y 0m", "₹ 12 Lacs", "Noida", "SRE at Ola", "Go | AWS", "\nPref. locations\nJaipur; Delhi / NCR") },
+      { position: 2, rawText: card("Om Sethi", "6y 0m", "₹ 12 Lacs", "Noida", "SRE at Paytm", "Go | AWS", "\nPref. locations\nNoida, Delhi / NCR") },
+      { position: 3, rawText: card("Pari Shah", "6y 0m", "₹ 12 Lacs", "Bengaluru", "SRE at Swiggy", "Go | AWS") },
+    ] });
+    assert.equal(cap.body.captured, 2, JSON.stringify(cap.body));
+    assert.equal(cap.body.outOfLocation, 2);
+    const names = ((await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[]).map((r) => r.name);
+    assert.ok(names.includes("Mohan Lal") && names.includes("Nisha Rao") && !names.includes("Om Sethi") && !names.includes("Pari Shah"), names.join(","));
+  });
+
   it("cards carry the HR, client and domain of the requirement; finishing sourcing notifies the HR on every page", async () => {
     const job = await hr("/api/jobs", { method: "POST", json: { title: "Client Role", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null, clientName: "Acme Corp", domain: "BFSI" } });
     assert.equal(job.status, 201, JSON.stringify(job.body));
@@ -678,14 +698,14 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
     const id = t.body.task.id as string;
     assert.deepEqual([t.body.task.filters.minExp, t.body.task.filters.maxExp, t.body.task.filters.maxSalary], [0, 1, 15], "intern: 0-1 years, JD budget");
-    assert.deepEqual([t.body.task.filters.includeRelocating, t.body.task.filters.includeNoSalary], [false, false]);
+    assert.deepEqual([t.body.task.filters.includeRelocating, t.body.task.filters.includeNoSalary], [true, false]);
     const edited = { ...t.body.task.filters, maxSalary: 10 };
     assert.equal((await hr(`/api/hunt/tasks/${id}`, { method: "PATCH", json: { filters: edited } })).status, 200);
     assert.equal((await hr(`/api/hunt/tasks/${id}/auto`, { method: "POST", json: {} })).status, 202);
     const hb = await agent.call("/agent/heartbeat", { deviceId: "device-test-0001", version: "2.9.0", naukri: { state: "signed_in" } });
     const cmd = (hb.body.commands as J[]).find((c) => c.taskId === id && c.type === "apply_filters");
     assert.equal(cmd?.payload.filters.maxSalary, 10, "the HR's own limit is what the extension is told");
-    assert.equal(cmd?.payload.filters.includeRelocating, false);
+    assert.equal(cmd?.payload.filters.includeRelocating, true);
     const back = await hr(`/api/hunt/tasks/${id}`, { method: "PATCH", json: { fromJob: true } });
     assert.equal(back.body.task.filters.maxSalary, 15, "rebuilt from the JD");
   });

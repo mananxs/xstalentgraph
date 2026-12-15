@@ -1,3 +1,4 @@
+import { readBudget } from "@/server/hunt/rubric";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { heuristicExtractJd, languagesFromSkills, GITHUB_LANGUAGES, type ExtractedJd } from "@/server/ai/heuristic";
@@ -131,6 +132,10 @@ export async function extractJd(text: string): Promise<JdExtraction> {
       result.notice = `The AI was unavailable (${describeAiError(error)}), so the JD was read with the offline parser. Please review the fields.`;
     }
   }
+
+  // The budget the JD states (a bracket or a cap), so the search is limited to it from the start. The HR can change it on the job.
+  const budget = readBudget(input);
+  if (budget.maxLpa !== null) Object.assign(result, { budgetMinLpa: budget.minLpa, budgetMaxLpa: budget.maxLpa });
 
   if (cache.size >= 100) cache.delete(cache.keys().next().value as string);
   cache.set(key, structuredClone(result));

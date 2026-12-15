@@ -49,6 +49,8 @@ export async function POST(request: Request): Promise<Response> {
         seniority: extracted.seniority,
         workMode: extracted.workMode,
         employmentType: extracted.employmentType,
+        budgetMinLpa: (extracted as { budgetMinLpa?: number | null }).budgetMinLpa ?? null,
+        budgetMaxLpa: (extracted as { budgetMaxLpa?: number | null }).budgetMaxLpa ?? null,
       },
       rawText: rawText.slice(0, 60_000),
       source: fileName ? "uploaded" : "pasted",

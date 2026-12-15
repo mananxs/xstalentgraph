@@ -208,7 +208,7 @@ export function defaultRubric(job: JobDetails & { rawText?: string | null }): Ru
     education: { required: c.education, certifications: readCertifications(text) },
     tools: { tools },
     softskills: { softSkills: readSoftSkills(text) },
-    compensation: { minLpa: c.minLpa, maxLpa: c.maxLpa },
+    compensation: { minLpa: job.budgetMinLpa ?? c.minLpa, maxLpa: job.budgetMaxLpa ?? c.maxLpa },
     availability: { maxNoticeDays: c.maxNoticeDays ?? 60 },
     location: { locations: job.locations, remote: job.remoteAllowed },
   };

@@ -7,6 +7,7 @@ import { hunt, type ConnectionView, type FieldStatus, type RunState, type Search
 import { ChipInput } from "../ChipInput";
 import { Badge, Button, Card, inputClass, Notice, ProgressBar, Skeleton } from "./ui";
 import { X } from "lucide-react";
+import { LocationPicker } from "./LocationPicker";
 
 const NAUKRI_TEXT: Record<string, { tone: "green" | "amber" | "red" | "neutral"; text: string }> = {
   signed_in: { tone: "green", text: "Signed in to Naukri Resdex" },
@@ -257,7 +258,7 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                   <Field label="Exclude keywords" status={statusOf("excludeKeywords")} unmapped={false}><ChipInput label="" values={filters.excludeKeywords} onChange={(v) => set("excludeKeywords", v)} placeholder="Add keyword" /></Field>
                   <Field label="Current designation" status={statusOf("designation")} unmapped={false}><ChipInput label="" values={filters.designation} onChange={(v) => set("designation", v)} placeholder="e.g. Senior SRE" /></Field>
                   {site !== "shine" && <Field label="Previous designation" status={statusOf("previousDesignation")} unmapped><ChipInput label="" values={filters.previousDesignation} onChange={(v) => set("previousDesignation", v)} placeholder="Add designation" /></Field>}
-                  <Field label="Current location" status={statusOf("location")} unmapped={false}><ChipInput label="" values={filters.location} onChange={(v) => set("location", v)} placeholder="e.g. Hyderabad" /></Field>
+                  <Field label="Current location" status={statusOf("location")} unmapped={false}><LocationPicker values={filters.location} onChange={(v) => set("location", v)} disabled={!canEdit} /></Field>
                   {site !== "shine" && <Field label="Preferred location" status={statusOf("preferredLocation")} unmapped><ChipInput label="" values={filters.preferredLocation} onChange={(v) => set("preferredLocation", v)} placeholder="Add city" /></Field>}
                   {site !== "shine" && <Field label="Current company" status={statusOf("currentCompany")} unmapped><ChipInput label="" values={filters.currentCompany} onChange={(v) => set("currentCompany", v)} placeholder="Add company" /></Field>}
                   {site !== "shine" && <Field label="Industry" status={statusOf("industry")} unmapped><ChipInput label="" values={filters.industry} onChange={(v) => set("industry", v)} placeholder="Add industry" /></Field>}
@@ -273,8 +274,9 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                   {site !== "shine" && <Field label="Expected CTC min (LPA)" status={statusOf("expectedMinSalary")} unmapped><input className={inputClass} inputMode="decimal" disabled={!canEdit} value={filters.expectedMinSalary ?? ""} onChange={(e) => set("expectedMinSalary", num(e.target.value))} aria-label="Minimum expected CTC" /></Field>}
                   {site !== "shine" && <Field label="Expected CTC max (LPA)" status={statusOf("expectedMaxSalary")} unmapped><input className={inputClass} inputMode="decimal" disabled={!canEdit} value={filters.expectedMaxSalary ?? ""} onChange={(e) => set("expectedMaxSalary", num(e.target.value))} aria-label="Maximum expected CTC" /></Field>}
                 </div>
+                {filters.maxSalary === null && <Notice tone="amber">No salary limit is set, so people at <b>any</b> salary can come. Type the budget in <b>Current CTC max (LPA)</b> below (or set it on the job: Edit JD &rarr; Budget), then <b>Apply Search Filters</b>.</Notice>}
                 <div className="grid gap-1.5 rounded-lg bg-zinc-50 p-3 text-xs text-zinc-700 sm:grid-cols-2">
-                  <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={filters.includeRelocating} disabled={!canEdit} onChange={(e) => set("includeRelocating", e.target.checked)} /> <span>Include people who only <b>prefer to relocate</b> to these locations <span className="text-zinc-500">(off: only people living there now)</span></span></label>
+                  <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={filters.includeRelocating} disabled={!canEdit} onChange={(e) => set("includeRelocating", e.target.checked)} /> <span>Include people who <b>prefer to relocate</b> to these locations <span className="text-zinc-500">(on: living there OR preferring it. Anyone with neither is dropped by XS-Hunt either way)</span></span></label>
                   <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={filters.includeNoSalary} disabled={!canEdit} onChange={(e) => set("includeNoSalary", e.target.checked)} /> <span>Include people who <b>did not state their salary</b> <span className="text-zinc-500">(off: the salary limit applies to everyone returned)</span></span></label>
                 </div>
                 <p className="text-xs text-zinc-500">{site === "shine" ? "Only the filters Shine's form supports are shown. " : <>Fields marked <Badge>Set on Naukri</Badge> are kept here for your reference, but this extension version cannot type them into Resdex, so they are reported as Unsupported. </>}Nothing is shown as applied until the extension has read the value back from {siteName}.</p>

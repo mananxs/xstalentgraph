@@ -36,8 +36,8 @@ export const filtersSchema = z.object({
   notice: z.number().int().min(0).max(180).nullable().default(null),
   education: z.string().trim().max(120).default(""),
   university: list,
-  /** Include people who only PREFER to relocate to the chosen locations (off = only people currently there). */
-  includeRelocating: z.boolean().default(false),
+  /** Include people who only PREFER to relocate to the chosen locations (on by default: a person is kept when their current OR preferred location is a searched place). */
+  includeRelocating: z.boolean().default(true),
   /** Include people who did not state their salary (off = only people the salary limit really applies to). */
   includeNoSalary: z.boolean().default(false),
 });

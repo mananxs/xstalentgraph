@@ -1,5 +1,7 @@
 import { K, type ActiveJob, type AgentRun, type AgentRunState, type Config, type FieldVerdict, type JobSummary, type ProfileSnapshot, type SearchFill } from "../shared/types";
 import { toActive } from "../sidepanel/searchParams";
+import { compareCriteria, parseSearchCriteria } from "../shared/criteria";
+import { placeNames } from "../shared/locations";
 
 /**
  * XS-Hunt agent (service-worker side): the extension's half of the platform <-> extension protocol.
@@ -279,6 +281,20 @@ export function createAgent(deps: AgentDeps) {
         const after = await sessionNow(site);
         if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `${S.name} stopped the search (${after.state.replace("_", " ")}). Sort it out yourself on the ${S.name} tab, then start again.` };
         if (cards === 0) return { status: "failed", error: `The search ran but no candidate cards appeared. Check the filters on the ${S.name} tab.` };
+        if (site === "naukri") {
+          // Naukri prints the criteria it really ran above the results. A salary limit or a place that is not in that line was NOT applied, so nothing is sourced.
+          const crit = await ask<{ text?: string }>(tabId, { type: "AGENT_READ_CRITERIA" }).catch(() => null);
+          if (crit?.text) {
+            const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+            const verdict = compareCriteria(
+              { locations: fill.locations, maxSalary: fill.maxSalary, minSalary: fill.minSalary, minExp: fill.minExp, maxExp: fill.maxExp },
+              parseSearchCriteria(crit.text),
+              (place, shown) => shown.some((s) => placeNames(place).includes(fold(s))) || shown.some((s) => fold(s) === fold(place)),
+            );
+            if (verdict.hard.length) return { status: "failed", error: `Naukri ran the search, but ${verdict.hard.join("; ")}. Naukri says it searched: ${crit.text.slice(-160)}. Nothing was sourced: fix it on the Resdex tab (or press Apply Search Filters again) and start again.` };
+            if (verdict.soft.length) await event(cmd.taskId, "warning", `Naukri's search differs a little from the filters: ${verdict.soft.join("; ")}.`, { criteria: crit.text.slice(-200) });
+          }
+        }
         if (site === "shine") {
           // Shine reports what the results were searched with. If none of OUR keywords is in it, the keyword boxes did not take: sourcing would read an unrelated list.
           const wanted = [...(fill.anyKeywords ?? []), ...(fill.allKeywords ?? [])].filter(Boolean);

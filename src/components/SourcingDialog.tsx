@@ -274,6 +274,17 @@ export function SourcingDialog({ open, onClose, purpose, jobId, onSearchCurrent,
                   </label>
                 </div>
 
+                <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                  <label className="block text-zinc-700">
+                    Budget minimum (LPA)
+                    <input inputMode="decimal" value={edit.budgetMinLpa ?? ""} onChange={(event) => setEdit({ ...edit, budgetMinLpa: event.target.value.trim() === "" || Number.isNaN(Number(event.target.value)) ? null : Number(event.target.value) })} placeholder="e.g. 12" className="mt-1 h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2 text-zinc-950 outline-none focus:border-accent/60" />
+                  </label>
+                  <label className="block text-zinc-700">
+                    Budget maximum (LPA)
+                    <input inputMode="decimal" value={edit.budgetMaxLpa ?? ""} onChange={(event) => setEdit({ ...edit, budgetMaxLpa: event.target.value.trim() === "" || Number.isNaN(Number(event.target.value)) ? null : Number(event.target.value) })} placeholder="e.g. 15" className="mt-1 h-8 w-full rounded-md border border-zinc-200 bg-zinc-50 px-2 text-zinc-950 outline-none focus:border-accent/60" />
+                  </label>
+                </div>
+
                 <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
                   <label className="flex items-center gap-2 text-zinc-700">
                     Seniority
@@ -541,6 +552,8 @@ function toDraft(job: JobDetailDto): JobDraft {
     employmentType: job.employmentType,
     clientName: job.clientName ?? null,
     domain: job.domain ?? null,
+    budgetMinLpa: job.budgetMinLpa ?? null,
+    budgetMaxLpa: job.budgetMaxLpa ?? null,
   };
 }
 

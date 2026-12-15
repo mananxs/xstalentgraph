@@ -2,7 +2,7 @@ const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 let pass = 0, fail = 0;
 const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
-const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, q.url.startsWith("/typeahead") ? "page-typeahead.html" : q.url.startsWith("/resdex3") ? "page-resdex3.html" : q.url.startsWith("/resdex4") ? "page-resdex4.html" : "page-adv.html"))); }).listen(4021);
+const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, q.url.startsWith("/typekey") ? "page-typeahead-key.html" : q.url.startsWith("/typeahead") ? "page-typeahead.html" : q.url.startsWith("/resdex3") ? "page-resdex3.html" : q.url.startsWith("/resdex4") ? "page-resdex4.html" : "page-adv.html"))); }).listen(4021);
 const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NOT (Intern)', minExp: 5, maxExp: 9, locations: ["Bengaluru", "Pune"], allKeywords: ["Java", "Kubernetes"], anyKeywords: ["Kafka", "Spring Boot"], excludeKeywords: ["Intern"], designations: ["Senior Java Developer", "Backend Engineer"], minSalary: null, maxSalary: 40, maxNoticeDays: 30, education: "B.Tech", useBoolean: true };
 (async () => {
   const browser = await chromium.launch();
@@ -14,7 +14,7 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   });
   await page.goto("http://localhost:4021/");
   await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
-  const send = (msg) => page.evaluate((m) => new Promise((res) => { let done = false; window.__listeners.forEach((fn) => { const r = fn(m, {}, (x) => { done = true; res(x); }); }); setTimeout(() => !done && res("no-response"), 4000); }), msg);
+  const send = (msg) => page.evaluate((m) => new Promise((res) => { let done = false; window.__listeners.forEach((fn) => { const r = fn(m, {}, (x) => { done = true; res(x); }); }); setTimeout(() => !done && res("no-response"), 15000); }), msg);
 
   // ---- Boolean mode ON: one Boolean box, query typed, everything else too
   const rep = await send({ type: "FILL_RESDEX_SEARCH", fields: PLAN });
@@ -57,6 +57,21 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   const lf = repTA.fields.find((f) => f.key === "location");
   ok(lf?.status === "filled" && /Bengaluru/.test(lf.detail ?? ""), "location reported as filled with the chosen suggestion", JSON.stringify(lf));
 
+  // ---- suggestions that cannot be clicked by the usual selectors: the first one is taken with the keyboard, and only counted when the box emptied itself
+  await page.goto("http://localhost:4021/typekey"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repKey = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["Jaipur"] } });
+  ok((await page.$eval("#chips", (e) => e.textContent)) === "[Jaipur, Rajasthan]", "keyboard fallback took the first suggestion", JSON.stringify(repKey.fields.find((f) => f.key === "location")));
+  ok(repKey.fields.find((f) => f.key === "location")?.status === "filled", "reported as filled only because the chip really appeared");
+
+  // ---- several places, nearby suburbs and a region option: each becomes its own chip, the exact option wins ("Noida" not "Greater Noida")
+  await page.goto("http://localhost:4021/typeahead"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repML = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["New Delhi", "Noida", "Ghaziabad", "Loni", "Anywhere in India"] } });
+  const chipsML = await page.$eval("#chips", (e) => e.textContent);
+  ok(chipsML === "[New Delhi][Noida][Ghaziabad][Loni][Anywhere in India]", `five places became five chips (${chipsML})`);
+  ok(repML.fields.find((f) => f.key === "location")?.status === "filled", "reported as filled", JSON.stringify(repML.fields.find((f) => f.key === "location")));
+  const repMiss = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["Atlantis"] } });
+  ok(repMiss.fields.find((f) => f.key === "location")?.status === "manual", "a place Naukri does not list is reported for a manual pick, never as filled");
+
   // ---- the current Resdex form: a single "Enter keywords like skills, designation and company" box and a text switch "Boolean off"
   await page.goto("http://localhost:4021/resdex3"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
   const repR3 = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: '"Core Java" AND "Spring Boot"', minExp: 2, maxExp: 6, locations: [] } });
@@ -74,6 +89,7 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   ok(!(await page.$eval("#booleanDesignationsSearch", (e) => e.checked)), "the Designation Boolean switch is left alone");
   ok((await page.$eval('[name="boolKeywords"]', (e) => e.value)) === '"Core Java" AND "Spring Boot"', "query typed into input[name=boolKeywords]");
   const repR5 = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "Java", locations: ["Jaipur"], maxSalary: 15, useBoolean: true } });
+  ok((await page.$eval('[name="maxCtc"]', (e) => e.value)) === "15" && (await page.$eval('[name="minCtc"]', (e) => e.value)) === "", "Resdex: the budget goes into Max salary only");
   ok(!(await page.$eval("#prefLocCheckbox", (e) => e.checked)), "Resdex: 'prefer to relocate' switched off, only people currently in the city", JSON.stringify(repR5.fields));
   ok(!(await page.$eval("#include-candidate-ctc", (e) => e.checked)), "Resdex: 'did not mention their current salary' stays off when a salary limit is set");
   await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "Java", locations: ["Jaipur"], maxSalary: 15, includeRelocating: true, includeNoSalary: true, useBoolean: true } });

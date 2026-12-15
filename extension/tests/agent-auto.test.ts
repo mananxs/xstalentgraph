@@ -83,6 +83,20 @@ describe("automatic sourcing: apply_filters with submit", () => {
     assert.deepEqual([r.status, r.submitted], ["done", true]);
     assert.ok(f.updates.some((u) => /activeTab=advSrch/.test(String(u.url))), "taken to the search form");
   });
+  it("reads the criteria Naukri says it ran: a missing salary limit or place stops the run with the line Naukri printed", async () => {
+    const withLimit = { ...filters, maxSalary: 15, locations: ["Noida"] };
+    const bad = fakeChrome(base("signed_in", { AGENT_READ_CRITERIA: () => ({ ok: true, text: 'Java AND Spring, Anywhere in India, <=24 Lacs, 3-8 yrs' }) }));
+    const r = await agentOf(bad.chromeFake).execute(cmd("apply_filters", { filters: withLimit, submit: true }) as never);
+    assert.equal(r.status, "failed");
+    assert.match(String(r.error), /salary limit is 24 Lacs, not 15/);
+    assert.match(String(r.error), /Nothing was sourced/);
+    const none = fakeChrome(base("signed_in", { AGENT_READ_CRITERIA: () => ({ ok: true, text: "Java AND Spring, <=15 Lacs, 3-8 yrs" }) }));
+    const r2 = await agentOf(none.chromeFake).execute(cmd("apply_filters", { filters: withLimit, submit: true }) as never);
+    assert.match(String(r2.error), /no location was applied/);
+    const good = fakeChrome(base("signed_in", { AGENT_READ_CRITERIA: () => ({ ok: true, text: "Java AND Spring, Noida, <=15 Lacs, 3-8 yrs" }) }));
+    const r3 = await agentOf(good.chromeFake).execute(cmd("apply_filters", { filters: withLimit, submit: true }) as never);
+    assert.deepEqual([r3.status, r3.submitted], ["done", true]);
+  });
   it("opens Resdex in a window of its own when no Resdex tab exists", async () => {
     const f = fakeChrome(base("signed_in"), { tabs: [] });
     await agentOf(f.chromeFake).execute(cmd("check_session", {}) as never).catch(() => null);

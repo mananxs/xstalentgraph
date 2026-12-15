@@ -33,6 +33,8 @@ export interface JobDetailDto {
   employmentType: string | null;
   clientName?: string | null;
   domain?: string | null;
+  budgetMinLpa?: number | null;
+  budgetMaxLpa?: number | null;
   source: string;
   sourceFileName: string | null;
   createdAt: string;

@@ -25,6 +25,9 @@ export const jobDraftSchema = z.object({
   /** The client the requirement is for, and its domain. Shown on every candidate card of the job. */
   clientName: z.string().trim().max(120).nullable().default(null).transform((v) => (v ? v : null)),
   domain: z.string().trim().max(120).nullable().default(null).transform((v) => (v ? v : null)),
+  /** Salary budget in LPA: the search limits current CTC to it. */
+  budgetMinLpa: z.number().min(0).max(1000).nullable().default(null),
+  budgetMaxLpa: z.number().min(0).max(1000).nullable().default(null),
 });
 
 export type JobDraftInput = z.infer<typeof jobDraftSchema>;

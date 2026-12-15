@@ -295,6 +295,8 @@ function EditJd({ open, job, onClose, onSaved }: { open: boolean; job: JobDetail
         <textarea className="min-h-40 w-full rounded-lg border border-zinc-200 p-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent/20" value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} aria-label="Job description" />
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-xs font-medium text-zinc-700">Client name<input className={`${inputClass} mt-1`} value={d.clientName ?? ""} onChange={(e) => setD({ ...d, clientName: e.target.value })} placeholder="e.g. Acme Corp" aria-label="Client name" /></label>
+          <label className="block text-xs font-medium text-zinc-700">Budget minimum (LPA)<input className={`${inputClass} mt-1`} inputMode="decimal" value={d.budgetMinLpa ?? ""} onChange={(e) => setD({ ...d, budgetMinLpa: e.target.value.trim() === "" || Number.isNaN(Number(e.target.value)) ? null : Number(e.target.value) })} placeholder="e.g. 12" aria-label="Budget minimum LPA" /></label>
+          <label className="block text-xs font-medium text-zinc-700">Budget maximum (LPA): the search limits current CTC to this<input className={`${inputClass} mt-1`} inputMode="decimal" value={d.budgetMaxLpa ?? ""} onChange={(e) => setD({ ...d, budgetMaxLpa: e.target.value.trim() === "" || Number.isNaN(Number(e.target.value)) ? null : Number(e.target.value) })} placeholder="e.g. 15" aria-label="Budget maximum LPA" /></label>
           <label className="block text-xs font-medium text-zinc-700">Domain of the requirement<input className={`${inputClass} mt-1`} value={d.domain ?? ""} onChange={(e) => setD({ ...d, domain: e.target.value })} placeholder="e.g. BFSI, Healthcare, Data & AI" aria-label="Domain" /></label>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -306,7 +308,7 @@ function EditJd({ open, job, onClose, onSaved }: { open: boolean; job: JobDetail
         {error && <Notice>{error}</Notice>}
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await api.updateJob(job.id, { clientName: d.clientName?.trim() || null, domain: d.domain?.trim() || null, title: d.title, description: d.description, requiredSkills: d.requiredSkills, preferredSkills: d.preferredSkills, locations: d.locations, experienceYears: d.experienceYears }); onSaved(r.job); } catch (e) { setError(toMessage(e)); } finally { setBusy(false); } }}>Save</Button>
+          <Button variant="primary" loading={busy} onClick={async () => { setBusy(true); setError(null); try { const r = await api.updateJob(job.id, { budgetMinLpa: d.budgetMinLpa ?? null, budgetMaxLpa: d.budgetMaxLpa ?? null, clientName: d.clientName?.trim() || null, domain: d.domain?.trim() || null, title: d.title, description: d.description, requiredSkills: d.requiredSkills, preferredSkills: d.preferredSkills, locations: d.locations, experienceYears: d.experienceYears }); onSaved(r.job); } catch (e) { setError(toMessage(e)); } finally { setBusy(false); } }}>Save</Button>
         </div>
       </div>
     </Modal>

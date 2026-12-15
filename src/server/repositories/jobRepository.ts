@@ -21,6 +21,8 @@ const jobSelect = {
   employmentType: true,
   clientName: true,
   domain: true,
+  budgetMinLpa: true,
+  budgetMaxLpa: true,
   source: true,
   sourceFileName: true,
   createdAt: true,
@@ -101,6 +103,8 @@ export interface NewJobInput {
   employmentType: string | null;
   clientName?: string | null;
   domain?: string | null;
+  budgetMinLpa?: number | null;
+  budgetMaxLpa?: number | null;
   source: "manual" | "pasted" | "uploaded";
   sourceFileName: string | null;
   rawText: string | null;

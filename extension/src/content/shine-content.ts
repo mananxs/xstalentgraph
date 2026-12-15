@@ -163,7 +163,7 @@ async function pickLocations(places: string[]): Promise<string[]> {
   const chosen: string[] = [];
   toggle.click();
   await sleep(250);
-  for (const place of places.slice(0, 5)) {
+  for (const place of places.slice(0, 12)) {
     const names = placeNames(place);
     const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
     // Shine's list uses its own spelling ("Bangalore", not "Bengaluru"): search each known spelling until the list shows the exact place.
@@ -234,7 +234,7 @@ export async function fillShine(f: SearchFill): Promise<{ ok: boolean; error?: s
 
   if (f.locations.length) {
     const chosen = await pickLocations(f.locations);
-    done("location", "Current location", chosen.length === Math.min(f.locations.length, 5) ? "filled" : chosen.length ? "manual" : "manual", chosen.length ? chosen.join(", ") : "no exact match in Shine's location list: pick it manually");
+    done("location", "Current location", chosen.length === Math.min(f.locations.length, 12) ? "filled" : chosen.length ? "manual" : "manual", chosen.length ? chosen.join(", ") : "no exact match in Shine's location list: pick it manually");
   }
   const minSel = document.getElementById("id_min_experience") as HTMLSelectElement | null;
   const maxSel = document.getElementById("id_max_experience") as HTMLSelectElement | null;

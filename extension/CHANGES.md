@@ -1,3 +1,12 @@
+## 2.9.5
+- Naukri location: a suggestion is now taken with the full pointer sequence, and when nothing could be clicked the first suggestion is taken with the keyboard (counted only if the box emptied itself).
+
+## 2.9.3
+- Naukri: after pressing Search, the extension reads the criteria line Naukri prints above the results (keywords, places, salary, experience) and compares it with the filters. A salary limit that is missing or higher than asked, or no / the wrong place, stops the run with the line Naukri printed, instead of sourcing people who were never filtered. Smaller differences are reported as warnings.
+
+## 2.9.2
+- Locations: every place of the filters is added to Naukri one after the other (a chip each), including nearby suburbs and region options such as "Anywhere in India"; the option that IS the typed word wins ("Noida" before "Greater Noida"). The read-back now checks every requested place, and lists the ones Naukri did not take. Shine takes up to 12 places.
+
 ## 2.9.1
 - Naukri and Shine: the search now sets the two "who is returned" checkboxes itself and reads them back: "include candidates who prefer to relocate" (off by default: only people living in the chosen city) and "include candidates who did not mention their salary / zero salary" (off whenever a salary limit is set, so a budget really limits everyone returned).
 - Fresher / intern jobs search 0-1 years (trainee / graduate 0-2).

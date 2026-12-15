@@ -140,6 +140,9 @@ model JobDescription {
   /// The client this requirement is for, and the domain of the requirement (shown on every candidate card of the job).
   clientName      String?
   domain          String?
+  /// The salary budget of the requirement in LPA (what the search limits current CTC to). null = not set (then the JD text is read).
+  budgetMinLpa    Float?
+  budgetMaxLpa    Float?
   /// manual | pasted | uploaded
   source          String                       @default("manual")
   sourceFileName  String?

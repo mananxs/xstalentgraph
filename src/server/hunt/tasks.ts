@@ -1,3 +1,4 @@
+import { locationVerdict } from "./locationGuard";
 import { setActiveJob } from "@/server/hunt/activeJob";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -195,6 +196,8 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
   let duplicates = 0;
   let skipped = 0;
   let outOfBudget = 0;
+  let outOfLocation = 0;
+  let unknownLocation = 0;
   // The search's own salary limits are enforced HERE too, whatever the site did with its filter: a card whose current CTC is stated and is above the
   // maximum (or below the minimum) is not stored. An unstated CTC is kept: it is unknown, not a mismatch.
   const salary = filtersSchema.safeParse(task.filters).data;
@@ -206,6 +209,15 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
     if (salary && parsed.currentCtcLpa > 0 && ((salary.maxSalary !== null && parsed.currentCtcLpa > salary.maxSalary) || (salary.minSalary !== null && parsed.currentCtcLpa < salary.minSalary))) {
       outOfBudget += 1;
       continue;
+    }
+    // Location is the main parameter: current OR preferred location must be one of the places searched for, whatever the site did with its own filter.
+    if (salary && salary.location.length) {
+      const verdict = locationVerdict(parsed, salary.location);
+      if (!verdict.keep) {
+        outOfLocation += 1;
+        continue;
+      }
+      if (verdict.reason === "unknown") unknownLocation += 1;
     }
     if (!parsed.fullName) {
       skipped += 1;
@@ -282,9 +294,9 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
     data: { capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) } },
     select: { capturedCount: true, pagesDone: true },
   });
-  await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates, outOfBudget } });
+  await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates, outOfBudget, outOfLocation, unknownLocation } });
   const limitReached = updated.capturedCount >= limits.maxCandidates || updated.pagesDone >= limits.maxPages;
-  return { captured, duplicates, skipped, outOfBudget, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
+  return { captured, duplicates, skipped, outOfBudget, outOfLocation, unknownLocation, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
 }
 
 

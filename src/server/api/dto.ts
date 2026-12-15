@@ -82,6 +82,8 @@ export function toJobDetailDto(job: JobDetails): JobDetailDto {
     employmentType: job.employmentType,
     clientName: job.clientName ?? null,
     domain: job.domain ?? null,
+    budgetMinLpa: job.budgetMinLpa ?? null,
+    budgetMaxLpa: job.budgetMaxLpa ?? null,
     source: job.source,
     sourceFileName: job.sourceFileName,
     createdAt: job.createdAt.toISOString(),
