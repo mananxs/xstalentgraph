@@ -1,4 +1,8 @@
 import { jobWhere as jobScope, type Viewer } from "@/server/access";
+import { analysisFor } from "@/server/linkedin/analysis";
+import { analysisDigest } from "@/server/linkedin/analyzer";
+import { blendLinkedIn, LINKEDIN_SHARE } from "@/server/linkedin/blend";
+import type { LinkedInAnalysis } from "@/server/linkedin/analyzer";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db";
 import type { JobDetails } from "@/server/repositories/jobRepository";
@@ -81,16 +85,18 @@ const noteOf = (r: EvaluationResult) => (r.concerns[0] ? `${r.strengths[0] ?? ""
  * Evaluates one candidate for one job under the given rubric, stores the evaluation in the history, and refreshes the job's match row
  * (score, tier, matched/missing skills). A recruiter override and the stage are never touched.
  */
-export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubric; candidateId: string; facts: CandidateFacts; engine?: string; ai?: boolean }): Promise<{ evaluationId: string; result: EvaluationResult; matchId: string; engine: string; aiError?: string }> {
+export async function evaluateAndStore(p: { job: JobDetails; rubric: ActiveRubric; candidateId: string; facts: CandidateFacts; engine?: string; ai?: boolean; /** The analysis of a FULL LinkedIn profile: blended into the score and kept next to the evaluation. */ linkedin?: LinkedInAnalysis }): Promise<{ evaluationId: string; result: EvaluationResult; matchId: string; engine: string; aiError?: string }> {
   // Every candidate is judged by the AI against the JD and rubric (the HR's own key first); the rule engine is the labelled fallback.
   const judged = await judgeCandidate({ ...scoringJob(p.job), description: p.job.description }, p.rubric.data, p.facts, { ai: p.ai });
-  const result = judged.result;
+  // A full LinkedIn profile is ranked half by the standard evaluation, half by the LinkedIn analyzer (roles, relevant years, work mode and location).
+  const blend = p.linkedin ? blendLinkedIn(judged.result, p.linkedin) : null;
+  const result = blend ? blend.result : judged.result;
   const engine = p.engine ?? judged.engine;
   const evaluation = await prisma.candidateEvaluation.create({
     data: {
       organizationId: p.job.organizationId, jobId: p.job.id, candidateId: p.candidateId, rubricId: p.rubric.id, rubricVersion: p.rubric.version,
       total: result.total, tier: result.tier, evidenceCoverage: result.evidenceCoverage,
-      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 } } } as unknown as Prisma.InputJsonValue,
+      dimensions: { ...result.dimensions, _meta: { band: result.band, mustHaveCoverage: result.mustHaveCoverage, summary: judged.summary || undefined, aiError: judged.aiError, recruiterSummary: result.recruiterSummary || undefined, rubricScore: result.rubricScore, holisticScore: result.holisticScore, blend: result.holisticScore === null ? null : { rubric: 75, holistic: 25 }, linkedin: p.linkedin ? { ...p.linkedin, blended: blend?.blended ?? false, share: blend?.blended ? Math.round(LINKEDIN_SHARE * 100) : 0 } : undefined } } as unknown as Prisma.InputJsonValue,
       strengths: result.strengths, concerns: result.concerns, missingInfo: result.missingInfo, engine,
     },
     select: { id: true },
@@ -147,7 +153,9 @@ export async function rescoreJob(job: JobDetails, actorId: string | null, limit 
     const facts: CandidateFacts = captured
       ? { ...base, text: `${captured.rawText}\n${base.text}`.slice(0, 20_000), education: parsed?.education || undefined, prefLocations: parsed?.prefLocations || undefined, expectedCtcLpa: typeof parsed?.expectedCtcLpa === "number" && parsed.expectedCtcLpa >= 0 ? parsed.expectedCtcLpa : null }
       : base;
-    await evaluateAndStore({ job, rubric, candidateId: candidate.id, facts });
+    // A LinkedIn person with a captured full profile keeps being ranked with the LinkedIn analysis (otherwise a re-score would quietly drop it).
+    const li = candidate.sources.includes("linkedin") ? await analysisFor(job, candidate.id) : null;
+    await evaluateAndStore({ job, rubric, candidateId: candidate.id, facts: li ? { ...facts, text: `${facts.text}\n${analysisDigest(li)}`.slice(0, 22_000) } : facts, linkedin: li ?? undefined });
     rescored += 1;
   }
   await recordEvent({ organizationId: job.organizationId, jobId: job.id, kind: "rescore", actorId, data: { rubricVersion: rubric.version, rescored } });

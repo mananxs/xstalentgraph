@@ -255,3 +255,55 @@ describe("Naukri resume downloads", () => {
     await assert.rejects(t.box.attach("dl-8", { candidateId: "cand-1", jobId: "j" }), /Choose the downloaded file/);
   });
 });
+
+describe("a search that returns nobody is retried with simpler versions (and only then)", () => {
+  const ladder = [
+    { level: 1, label: "dropped generic words", dropped: ["communication"], filters: { booleanQuery: "(java OR spring)", locations: ["Pune"], minExp: 3, maxExp: 8 } },
+    { level: 2, label: "kept only the strongest keywords (1 required, 3 alternatives)", dropped: ["spring"], filters: { booleanQuery: "java", locations: ["Pune"], minExp: 3, maxExp: 8 } },
+  ];
+  const fast = () => { let t = 0; return { now: () => (t += 700), sleep: async () => {} }; };
+  const agentFast = (c: any) => createAgent({ chrome: c, fetch: (async () => Response.json({})) as unknown as typeof fetch, ...fast() });
+  const world = (cardsFor: (query: string) => boolean) => {
+    let query = "";
+    return (m: J): J => {
+      switch (m.type) {
+        case "AGENT_SESSION": return { ok: true, session: "signed_in" };
+        case "FILL_RESDEX_SEARCH": query = String(m.fields.booleanQuery); return { ok: true, fields: [{ key: "boolean", status: "filled" }] };
+        case "AGENT_VERIFY_FILTERS": return { ok: true, fields };
+        case "AGENT_SUBMIT_SEARCH": return { ok: true };
+        case "AGENT_READ_CARDS": return cardsFor(query) ? { ok: true, cards: [{ rawText: "Asha Rao", profileUrl: null }] } : { ok: true, cards: [], empty: true };
+        default: return { ok: true };
+      }
+    };
+  };
+  const payload = (over: J = {}) => ({ filters: { booleanQuery: "communication AND java AND (spring OR kafka)", locations: ["Pune"], minExp: 3, maxExp: 8 }, relax: ladder, submit: true, job: { id: "j" }, ...over });
+
+  it("retries step by step on a FRESH form until candidates appear, and reports which step worked", async () => {
+    const f = fakeChrome(world((q) => q === "java"));
+    const r = await agentFast(f.chromeFake).execute(cmd("apply_filters", payload()) as never);
+    assert.deepEqual([r.status, r.cards, (r.relaxed as J).level], ["done", 1, 2]);
+    assert.deepEqual(f.sent.filter((m) => m.type === "FILL_RESDEX_SEARCH").map((m) => m.fields.booleanQuery), ["communication AND java AND (spring OR kafka)", "(java OR spring)", "java"]);
+    assert.equal(f.sent.filter((m) => m.type === "AGENT_SUBMIT_SEARCH").length, 3);
+    assert.ok(f.updates.filter((u) => typeof u.url === "string").length >= 2, "each retry starts from a fresh search form");
+    for (const m of f.sent.filter((x) => x.type === "FILL_RESDEX_SEARCH")) assert.deepEqual([m.fields.locations, m.fields.minExp, m.fields.maxExp].map((x) => JSON.stringify(x)), ['["Pune"]', "3", "8"], "location and experience are never relaxed");
+  });
+  it("a search that already returns people is never touched", async () => {
+    const f = fakeChrome(world(() => true));
+    const r = await agentFast(f.chromeFake).execute(cmd("apply_filters", payload()) as never);
+    assert.deepEqual([r.status, r.relaxed], ["done", undefined]);
+    assert.equal(f.sent.filter((m) => m.type === "FILL_RESDEX_SEARCH").length, 1);
+  });
+  it("when every simpler version is empty too it stops with a clear message", async () => {
+    const f = fakeChrome(world(() => false));
+    const r = await agentFast(f.chromeFake).execute(cmd("apply_filters", payload()) as never);
+    assert.equal(r.status, "failed");
+    assert.match(String(r.error), /no candidate cards appeared, even after 2 simpler versions/);
+    assert.equal(f.sent.filter((m) => m.type === "FILL_RESDEX_SEARCH").length, 3);
+  });
+  it("without automatic submit nothing is retried", async () => {
+    const f = fakeChrome(world(() => false));
+    const r = await agentFast(f.chromeFake).execute(cmd("apply_filters", payload({ submit: false })) as never);
+    assert.equal(r.status, "done");
+    assert.equal(f.sent.filter((m) => m.type === "FILL_RESDEX_SEARCH").length, 1);
+  });
+});

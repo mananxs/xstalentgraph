@@ -1,3 +1,8 @@
+## 2.10.0
+- **No pause between pages.** Automatic sourcing reads every result page one right after the other until the site's last page (the platform sends limits of 500 pages / 5000 candidates and a 0 s delay). The optional pause still works when a number is set.
+- **Zero-result search relaxation (Naukri and Shine).** ONLY when a search returns no candidates (the results page says so, or no cards appear), the search is retried on a fresh form with simpler versions the platform worked out: generic words ("communication") dropped first, then the soft filters (designation, education, notice period, exclude words), then the weakest keywords (the job's strongest are kept), and finally the job title alone. Location, experience, budget and the relocation tick are never relaxed. The activity log says which step found candidates. A search that returns people is never touched.
+- Results pages now tell the agent when they are empty (`empty` in the card read), so a zero-result search is noticed in seconds.
+
 ## 2.9.5
 - Naukri location: a suggestion is now taken with the full pointer sequence, and when nothing could be clicked the first suggestion is taken with the keyboard (counted only if the box emptied itself).
 

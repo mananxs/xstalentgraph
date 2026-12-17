@@ -44,11 +44,11 @@ export const filtersSchema = z.object({
 export type SearchFilters = z.infer<typeof filtersSchema>;
 
 export const limitsSchema = z.object({
-  /** Result pages to read in one run. */
-  maxPages: z.number().int().min(1).max(50).default(5),
-  maxCandidates: z.number().int().min(1).max(1000).default(100),
-  /** Pause between pages, so the recruiter's session behaves like a person browsing. */
-  delaySeconds: z.number().int().min(3).max(60).default(6),
+  /** Result pages to read in one run: by default every page there is (the run ends at the site's last page). */
+  maxPages: z.number().int().min(1).max(500).default(500),
+  maxCandidates: z.number().int().min(1).max(5000).default(5000),
+  /** Optional pause between pages. Default 0: the next page is read as soon as the previous one has been delivered. */
+  delaySeconds: z.number().int().min(0).max(60).default(0),
   /** Automatic sourcing: once the extension has filled AND submitted the search, sourcing starts by itself (no manual Boolean entry, no Search click). */
   auto: z.boolean().default(false),
   /** Which site this run reads: the recruiter's signed-in Resdex (Naukri) or Shine Recruiter session. */

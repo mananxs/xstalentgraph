@@ -7,6 +7,7 @@
  * results costs "searches" on the recruiter's plan, never profile views. Same protocol as the Resdex agent (agent-content.ts), so the
  * service worker drives both the same way. Run state lives in chrome.storage.local under "agent.run" and survives Shine's full page loads.
  */
+import { looksEmpty } from "./emptyResults";
 import { placeNames } from "../shared/locations";
 import { readBox, setBox } from "./checkboxes";
 import { decideShineSession, readShineContext, shineNextPageUrl, type ShineCard, type ShineSession } from "../shared/shine";
@@ -413,7 +414,7 @@ export async function runShine(): Promise<void> {
     const next = nextPageUrl();
     if (!next) return finish("That was the last page of results.");
     const delay = run.limits.delaySeconds * 1000 * (0.8 + Math.random() * 0.6);
-    if (!(await politeWait(run.taskId, delay))) return;
+    if (delay > 0 && !(await politeWait(run.taskId, delay))) return; // 0 = no pause: the next page is read right away
     location.assign(next); // the page reloads; this script starts again on the next page and carries on
   } finally {
     running = false;
@@ -434,7 +435,7 @@ if (!window.__xsHuntShine) {
         break;
       case "AGENT_READ_CARDS": {
         const p = readPage();
-        sendResponse({ ok: true, cards: p.cards, page: p.page, hasNext: !!nextPageUrl(), searchTerms: p.searchTerms });
+        sendResponse({ ok: true, cards: p.cards, page: p.page, hasNext: !!nextPageUrl(), searchTerms: p.searchTerms, empty: p.cards.length === 0 && looksEmpty() });
         break;
       }
       case "FILL_RESDEX_SEARCH":

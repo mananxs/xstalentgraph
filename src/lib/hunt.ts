@@ -1,3 +1,4 @@
+import type { LinkedInAnalysis } from "@/server/linkedin/analyzer";
 /** Client-side types and calls for the XS-Hunt workspace (jobs, candidates, sourcing tasks, pipeline, analytics, team). */
 import { request } from "./api";
 
@@ -80,7 +81,18 @@ export interface DimensionResult {
   effectiveWeight?: number | null;
 }
 /** Stored under the reserved "_meta" key of an evaluation's dimensions. Every field is optional: older records only have some of them. */
+/** What the LinkedIn analyzer returns (see src/server/linkedin/analyzer.ts). */
+export interface LinkedInAnalyzeResult {
+  candidateId: string | null;
+  parsed: { name: string | null; headline: string | null; location: string | null; roles: number; skills: number };
+  score?: { total: number; tier: string; engine: string; aiError?: string } | null;
+  analysis: LinkedInAnalysis;
+  possibleDuplicates?: Array<{ id: string; name: string | null }>;
+  warnings: string[];
+}
 export interface EvaluationMeta {
+  /** The LinkedIn analysis of a full profile (set for LinkedIn candidates); `blended` says it counted in the final score. */
+  linkedin?: LinkedInAnalysis & { blended?: boolean; share?: number };
   band?: string;
   mustHaveCoverage?: number;
   /** One-line verdict of older AI evaluations; the recruiter summary of newer ones. */
@@ -166,6 +178,7 @@ export const hunt = {
   duplicates: (jobId: string) => request<{ groups: DupGroup[] }>(`/api/jobs/${jobId}/duplicates`),
   mergeDuplicates: (jobId: string, keepId: string, dropIds: string[]) => send<{ merged: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "merge", keepId, dropIds }),
   fixNames: (jobId: string) => send<{ fixed: number }>("POST", `/api/jobs/${jobId}/duplicates`, { action: "fix_names" }),
+  analyzeLinkedIn: (jobId: string, body: { url: string; text: string; save: boolean }) => send<LinkedInAnalyzeResult>("POST", `/api/jobs/${jobId}/linkedin-analyze`, body),
   connection: () => request<ConnectionView>("/api/hunt/connection"),
   candidates: (jobId: string, q: { source?: string; stage?: string; tier?: string; q?: string; sort?: string; limit?: number } = {}) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));

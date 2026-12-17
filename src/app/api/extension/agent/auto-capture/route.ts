@@ -15,7 +15,7 @@ const body = z.object({
   cards: z.array(z.object({ position: z.number().int().min(0).max(500), rawText: z.string().min(20).max(6000), profileUrl: z.string().max(1000).nullish() })).min(1).max(60),
 });
 
-const AUTO_LIMITS = { maxPages: 50, maxCandidates: 1000, delaySeconds: 6 };
+const AUTO_LIMITS = { maxPages: 500, maxCandidates: 5000, delaySeconds: 0 };
 
 /**
  * POST /api/extension/agent/auto-capture - the cards the HR is simply LOOKING at in Resdex, sent to the job they have active.

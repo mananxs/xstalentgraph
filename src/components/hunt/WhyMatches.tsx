@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkedInAnalysisView } from "./LinkedInAnalysisView";
 import { useCallback, useEffect, useState } from "react";
 import { hunt, type DimensionResult, type EvaluationMeta, type EvidenceItem, type EvidenceLevel, type MatchDetail } from "@/lib/hunt";
 import { toMessage } from "@/lib/api";
@@ -122,6 +123,7 @@ export function WhyMatches({ matchId, canEdit, onChanged }: { matchId: string; c
           )}
         </div>
       )}
+      {meta.linkedin && <LinkedInAnalysisView analysis={meta.linkedin} compact />}
       {detail.resumeEvaluation && <ResumePanel ev={detail.resumeEvaluation} profileScore={ev.total} />}
       <p className="text-xs text-zinc-600">
         Rubric v{ev.rubricVersion} · {Math.round(ev.evidenceCoverage * 100)}% of the rubric is backed by real data · evaluated {new Date(ev.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}

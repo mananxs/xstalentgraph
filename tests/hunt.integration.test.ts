@@ -668,6 +668,35 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.ok(names.includes("Mohan Lal") && names.includes("Nisha Rao") && !names.includes("Om Sethi") && !names.includes("Pari Shah"), names.join(","));
   });
 
+  it("LinkedIn analyzer: a pasted profile is read, analyzed against the job (roles, work mode, location), saved and ranked", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Senior Data Engineer", description: "Snowflake pipelines in Python with Airflow. Hybrid in Pune. 5 years.", requiredSkills: ["Python", "Snowflake", "Airflow"], preferredSkills: ["dbt"], languages: ["Python"], locations: ["Pune"], seniority: "Senior", employmentType: "Full-time", experienceYears: 5, workMode: "hybrid" } });
+    assert.equal(job.status, 201, JSON.stringify(job.body));
+    const jid = job.body.job.id as string;
+    const text = `Jane Doe\nSenior Data Engineer at Acme Corp | Snowflake | Python\nPune, Maharashtra, India\nAbout\nI build data platforms.\nExperience\nSenior Data Engineer\nAcme Corp · Full-time\nJan 2021 - Present · 5 yrs 11 mos\nPune, Maharashtra, India · Hybrid\nBuilt Snowflake pipelines in Python orchestrated with Airflow.\nData Engineer\nGlobex · Full-time\nJun 2018 - Dec 2020 · 2 yrs 7 mos\nHyderabad, Telangana, India · On-site\nPython ETL and SQL warehouses.\nEducation\nIIT Bombay\nBachelor of Technology - BTech, Computer Science\n2014 - 2018\nSkills\nPython\nSnowflake\nAirflow`;
+    assert.equal((await hr(`/api/jobs/${jid}/linkedin-analyze`, { method: "POST", json: { url: "https://example.com/x", text } })).status, 400, "not a LinkedIn address");
+    const dry = await hr(`/api/jobs/${jid}/linkedin-analyze`, { method: "POST", json: { url: "https://www.linkedin.com/in/jane-doe-9", text, save: false } });
+    assert.equal(dry.status, 200, JSON.stringify(dry.body));
+    assert.equal(dry.body.candidateId, null);
+    const r = await hr(`/api/jobs/${jid}/linkedin-analyze`, { method: "POST", json: { url: "https://www.linkedin.com/in/jane-doe-9", text } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.parsed.name, r.body.parsed.roles], ["Jane Doe", 2]);
+    const a = r.body.analysis as J;
+    assert.deepEqual(a.roles.map((x: J) => [x.company, x.workMode]), [["Acme Corp", "hybrid"], ["Globex", "onsite"]]);
+    assert.equal(a.workMode.verdict, "match");
+    assert.equal(a.thin, false);
+    assert.ok(r.body.score.total > 0);
+    const row = ((await hr(`/api/jobs/${jid}/candidates`)).body.rows as J[]).find((x) => x.name === "Jane Doe");
+    assert.ok(row, "saved to the job");
+    const detail = await hr(`/api/matches/${row!.matchId}`);
+    const meta = detail.body.evaluation.dimensions._meta as J;
+    assert.equal(meta.linkedin.blended, true);
+    assert.equal(meta.linkedin.share, 50);
+    const thin = await hr(`/api/jobs/${jid}/linkedin-analyze`, { method: "POST", json: { url: "https://www.linkedin.com/in/some-one-1", text: "Someone Else\nData Engineer at Foo | Python\nPune, India\nA short profile with no work history in it at all, just a headline and a place to live." } });
+    assert.equal(thin.status, 200, JSON.stringify(thin.body));
+    assert.equal(thin.body.analysis.thin, true);
+    assert.ok(thin.body.warnings.some((w: string) => /No work history/.test(w)));
+  });
+
   it("cards carry the HR, client and domain of the requirement; finishing sourcing notifies the HR on every page", async () => {
     const job = await hr("/api/jobs", { method: "POST", json: { title: "Client Role", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null, clientName: "Acme Corp", domain: "BFSI" } });
     assert.equal(job.status, 201, JSON.stringify(job.body));
@@ -706,6 +735,10 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     const cmd = (hb.body.commands as J[]).find((c) => c.taskId === id && c.type === "apply_filters");
     assert.equal(cmd?.payload.filters.maxSalary, 10, "the HR's own limit is what the extension is told");
     assert.equal(cmd?.payload.filters.includeRelocating, true);
+    assert.ok(Array.isArray(cmd?.payload.relax), "the simpler versions travel with the automatic search, for a zero-result search only");
+    for (const step of cmd?.payload.relax as J[]) assert.equal(JSON.stringify([step.filters.minExp, step.filters.maxExp, step.filters.maxSalary]), JSON.stringify([0, 1, 10]), "experience and budget are never relaxed");
+    const limits = (await hr(`/api/hunt/tasks/${id}`)).body.task.limits as J;
+    assert.deepEqual([limits.maxPages, limits.maxCandidates, limits.delaySeconds], [500, 5000, 0], "automatic sourcing reads every page, with no pause between pages");
     const back = await hr(`/api/hunt/tasks/${id}`, { method: "PATCH", json: { fromJob: true } });
     assert.equal(back.body.task.filters.maxSalary, 15, "rebuilt from the JD");
   });

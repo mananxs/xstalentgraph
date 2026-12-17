@@ -1,3 +1,4 @@
+import { relaxLadder } from "@/server/hunt/relax";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { ApiError } from "@/server/api/http";
@@ -46,10 +47,14 @@ export async function POST(request: Request, context: Ctx): Promise<Response> {
     // Filters the HR edited by hand (a budget, experience, ...) are kept; untouched ones follow the JD.
     const manual = limitsSchema.safeParse(task.limits).data?.manualFilters === true;
     const filters = manual ? filtersSchema.parse(task.filters) : filtersFromPlan(resdexPlan(job));
-    const limits = { ...(task.limits as Record<string, unknown>), auto: true, source };
+    // Automatic sourcing reads EVERY result page, one right after the other (no pause between pages).
+    const limits = { ...(task.limits as Record<string, unknown>), auto: true, source, maxPages: 500, maxCandidates: 5000, delaySeconds: 0 };
     await prisma.sourcingTask.update({ where: { id: task.id }, data: { filters: filters as never, limits: limits as never, lastError: null, sourcingState: "idle", filtersAppliedAt: null } });
     if (manual) await taskEvent(task.id, "filters", "Automatic sourcing uses your edited filters (use Rebuild from JD to start over)");
-    const payload = { ...(await jobPayload(task.jobId, recruiter, recruiter.id)), filters: toSearchFill(filtersSchema.parse(filters)), submit: true };
+    const fill = toSearchFill(filtersSchema.parse(filters));
+    // Only used if the search returns NO candidates: simpler versions of it (generic words, soft filters, weakest keywords) the extension retries in order.
+    const relax = relaxLadder(fill, { site: source, priority: [...job.requiredSkills, ...job.languages, ...job.preferredSkills], title: job.title });
+    const payload = { ...(await jobPayload(task.jobId, recruiter, recruiter.id)), filters: fill, relax, submit: true };
     const command = await queueCommand(task.id, "apply_filters", payload);
     await taskEvent(task.id, "command", `Automatic sourcing on ${site}: asked the extension to fill the search from the JD and run it`);
     return NextResponse.json({ command: { id: command.id }, taskId: task.id }, { status: 202 });

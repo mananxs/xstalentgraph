@@ -5,6 +5,7 @@
  *
  * Everything that must survive a page reload / worker restart lives in chrome.storage.local under "agent.run".
  */
+import { looksEmpty } from "./emptyResults";
 import type { AgentRun as Run, AgentRunState, FieldStatus, FieldVerdict, SearchFill } from "../shared/types";
 import { cardLink, cleanText, findCards, hashStr } from "./cards";
 import { readBox } from "./checkboxes";
@@ -327,9 +328,9 @@ export async function runSourcing(): Promise<void> {
         await send({ type: "AGENT_RUN_STATE", taskId: run.taskId, state: "completed" });
         return;
       }
-      // Pause like a person reading a page before moving on.
+      // Optional pause between pages (default none).
       const delay = run.limits.delaySeconds * 1000 * (0.8 + Math.random() * 0.6);
-      if (!(await politeWait(run.taskId, delay))) continue;
+      if (delay > 0 && !(await politeWait(run.taskId, delay))) continue; // 0 = no pause: the next page is read right away
       const before = sig;
       next.click();
       run.page += 1;
@@ -371,7 +372,10 @@ if (!window.__xsHuntAgent) {
         sendResponse({ ok: true, session: detectSession(), url: location.href });
         break;
       case "AGENT_READ_CARDS":
-        sendResponse({ ok: true, cards: readCardsNow(), page: currentPageNumber(), hasNext: !!findNextControl() });
+        {
+          const cards = readCardsNow();
+          sendResponse({ ok: true, cards, page: currentPageNumber(), hasNext: !!findNextControl(), empty: cards.length === 0 && looksEmpty() });
+        }
         break;
       case "AGENT_READ_CRITERIA": {
         // The line Naukri prints above the results: what it REALLY searched for (keywords, places, salary, experience).

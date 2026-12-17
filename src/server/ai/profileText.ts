@@ -19,7 +19,7 @@ export interface LinkedInProfileTextInput {
   skills: string[];
   experienceYears: number | null;
   /** Full-profile fields from enrichment. Optional: a profile known only from Google has none of them. */
-  experiences?: Array<{ title: string | null; company: string | null; fromDate: string | null; toDate: string | null; description: string | null }>;
+  experiences?: Array<{ title: string | null; company: string | null; fromDate: string | null; toDate: string | null; description: string | null; location?: string | null; duration?: string | null }>;
   educations?: Array<{ school: string | null; degree: string | null; fromDate: string | null; toDate: string | null }>;
   certifications?: Array<{ name: string; issuer: string | null }>;
 }
@@ -89,17 +89,21 @@ export function buildLinkedInProfileText(input: LinkedInProfileTextInput): strin
   const lines: string[] = [];
 
   const bio = [input.headline, input.summary].filter((part): part is string => !!part).map(stripContactDetails).map(singleLine).join(". ");
-  if (bio) lines.push(`Bio: ${bio.slice(0, MAX_BIO_CHARS)}`);
+  // A full profile keeps its whole About; a snippet-only candidate keeps the short limit.
+  const fullProfile = (input.experiences?.length ?? 0) > 0;
+  if (bio) lines.push(`Bio: ${bio.slice(0, fullProfile ? 1800 : MAX_BIO_CHARS)}`);
   if (input.location) lines.push(`Location: ${singleLine(input.location)}`);
   if (input.experienceYears !== null) lines.push(`Experience: ${input.experienceYears} years`);
   if (input.skills.length > 0) lines.push(`Skills: ${input.skills.map(singleLine).join(", ")}`);
 
   // Full-profile evidence (enrichment): work history with dates and what they did, education, certifications. Contact details stripped.
-  const history = (input.experiences ?? []).slice(0, 10).map((e) => {
+  // Every role keeps its dates, its PLACE and work arrangement (remote / hybrid / on-site) and what they did, so a later reading can judge fit and location.
+  const history = (input.experiences ?? []).slice(0, 15).map((e) => {
     const head = [e.title, e.company].filter(Boolean).join(" at ");
     const dates = [e.fromDate, e.toDate].filter(Boolean).join(" - ");
-    const what = e.description ? `: ${singleLine(stripContactDetails(e.description)).slice(0, 350)}` : "";
-    return head ? `- ${head}${dates ? ` (${dates})` : ""}${what}` : "";
+    const where = e.location ? `, ${singleLine(e.location)}` : "";
+    const what = e.description ? `: ${singleLine(stripContactDetails(e.description)).slice(0, 700)}` : "";
+    return head ? `- ${head}${dates ? ` (${dates}${e.duration ? `, ${e.duration}` : ""})` : ""}${where}${what}` : "";
   }).filter(Boolean);
   if (history.length > 0) lines.push(`Work history:\n${history.join("\n")}`);
   const schools = (input.educations ?? []).slice(0, 5).map((e) => [e.degree, e.school].filter(Boolean).join(", ") + (e.toDate ? ` (${e.toDate})` : "")).filter((x) => x.trim());

@@ -1,4 +1,6 @@
 import { prisma } from "@/server/db";
+import { analysisDigest, analyzeLinkedInProfile, type LinkedInAnalysis } from "@/server/linkedin/analyzer";
+import { analyzerJobOf } from "@/server/linkedin/analysis";
 import { getEnv } from "@/server/env";
 import { createLogger } from "@/server/logger";
 import { buildLinkedInProfileText } from "@/server/ai/profileText";
@@ -25,7 +27,8 @@ export class EnrichmentError extends Error {
   }
 }
 
-export type EnrichmentSource = "extension";
+/** extension = captured by the browser extension; paste = the recruiter pasted the profile text into the analyzer. */
+export type EnrichmentSource = "extension" | "paste";
 
 const DAY = 86_400_000;
 
@@ -62,7 +65,7 @@ export interface ApplyResult {
   enrichmentId: string;
   /** Other candidates of the organization sharing an e-mail or phone: possibly the same person (reported, never merged automatically). */
   possibleDuplicates: Array<{ id: string; name: string | null }>;
-  scores: Array<{ jobId: string; matchId: string; score: number; tier: string; engine: string; aiError?: string }>;
+  scores: Array<{ jobId: string; matchId: string; score: number; tier: string; engine: string; aiError?: string; analysis: LinkedInAnalysis }>;
 }
 
 /**
@@ -128,8 +131,11 @@ export async function applyEnrichment(p: {
     const facts = factsFromCandidateRow(row);
     for (const job of p.jobs) {
       const rubric = await ensureRubric(job, p.actorId);
-      const r = await evaluateAndStore({ job, rubric, candidateId, facts });
-      scores.push({ jobId: job.id, matchId: r.matchId, score: r.result.total, tier: r.result.tier, engine: r.engine, aiError: r.aiError });
+      // The complete profile is analyzed against THIS job: every role's dates, place and work mode, skills proven in roles, relevant years.
+      const analysis = analyzeLinkedInProfile(analyzerJobOf(job), profile);
+      const withAnalysis = { ...facts, location: profile.location ?? facts.location, text: `${facts.text}\n${analysisDigest(analysis)}`.slice(0, 22_000) };
+      const r = await evaluateAndStore({ job, rubric, candidateId, facts: withAnalysis, linkedin: analysis });
+      scores.push({ jobId: job.id, matchId: r.matchId, score: r.result.total, tier: r.result.tier, engine: r.engine, aiError: r.aiError, analysis });
     }
   }
   return { candidateId, linkedinId: profile.linkedinId, enrichmentId: enrichment.id, possibleDuplicates, scores };

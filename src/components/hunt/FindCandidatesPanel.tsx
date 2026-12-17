@@ -303,11 +303,11 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
               <Card className="space-y-2 p-4">
                 <h3 className="text-sm font-semibold text-zinc-950">3. How far to go</h3>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Result pages" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.maxPages} onChange={(e) => { setLimits({ ...limits, maxPages: Math.max(1, Math.min(50, Number(e.target.value) || 1)) }); setDirty(true); }} aria-label="Pages to read" /></Field>
-                  <Field label="Max candidates" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.maxCandidates} onChange={(e) => { setLimits({ ...limits, maxCandidates: Math.max(1, Math.min(1000, Number(e.target.value) || 1)) }); setDirty(true); }} aria-label="Maximum candidates" /></Field>
-                  <Field label="Pause between pages (s)" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.delaySeconds} onChange={(e) => { setLimits({ ...limits, delaySeconds: Math.max(3, Math.min(60, Number(e.target.value) || 3)) }); setDirty(true); }} aria-label="Seconds between pages" /></Field>
+                  <Field label="Result pages" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.maxPages} onChange={(e) => { setLimits({ ...limits, maxPages: Math.max(1, Math.min(500, Number(e.target.value) || 1)) }); setDirty(true); }} aria-label="Pages to read" /></Field>
+                  <Field label="Max candidates" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.maxCandidates} onChange={(e) => { setLimits({ ...limits, maxCandidates: Math.max(1, Math.min(5000, Number(e.target.value) || 1)) }); setDirty(true); }} aria-label="Maximum candidates" /></Field>
+                  <Field label="Pause between pages (s, 0 = none)" unmapped={false}><input className={inputClass} inputMode="numeric" disabled={!canEdit || task.sourcingState === "running"} value={limits.delaySeconds} onChange={(e) => { setLimits({ ...limits, delaySeconds: Math.max(0, Math.min(60, Number(e.target.value) || 0)) }); setDirty(true); }} aria-label="Seconds between pages" /></Field>
                 </div>
-                <p className="text-xs text-zinc-500">Sourcing only reads result pages you could read yourself. It never opens a profile. The pause makes the session behave like a person paging through results.</p>
+                <p className="text-xs text-zinc-500">Sourcing only reads result pages you could read yourself. It never opens a profile. By default it reads every page, one right after the other, until the last page (a pause between pages is optional).</p>
               </Card>
 
               {/* 4. controls */}

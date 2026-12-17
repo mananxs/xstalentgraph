@@ -85,6 +85,18 @@ const RUN = (over = {}) => ({ taskId: "t1", state: "running", limits: { maxPages
   ok(run.pagesDone === 3 && run.captured === 9, `run counters persisted (${run.pagesDone} pages, ${run.captured} captured)`);
   await t.browser.close();
 
+  // ---- no pause between pages: with delaySeconds 0 the pages are read one right after the other (a 3 second delay would take 5+ seconds for two gaps)
+  t = await open("http://localhost:4031/", RUN({ limits: { maxPages: 3, maxCandidates: 100, delaySeconds: 0 } }));
+  await t.page.waitForTimeout(500);
+  const t0 = Date.now();
+  await t.send({ type: "AGENT_RUN" });
+  await t.page.waitForFunction(() => window.__store["agent.run"]?.state === "completed", null, { timeout: 60000 }).catch(() => {});
+  const fastMs = Date.now() - t0;
+  const fastCaps = await t.msgs("AGENT_CAPTURE");
+  ok(fastCaps.map((c) => c.page).join() === "1,2,3", `no-pause run still reads every page once (${fastCaps.map((c) => c.page)})`);
+  ok(fastMs < 5500, `pages are read without an artificial pause (${fastMs} ms)`);
+  await t.browser.close();
+
   // ---- pause is honoured, and resume continues without repeating a page
   t = await open("http://localhost:4031/", RUN({ limits: { maxPages: 4, maxCandidates: 100, delaySeconds: 3 } }));
   await t.page.waitForTimeout(500);

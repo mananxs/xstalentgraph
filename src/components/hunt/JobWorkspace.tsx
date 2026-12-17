@@ -1,7 +1,7 @@
 "use client";
 
 import { LocationAutocomplete } from "@/components/LocationAutocomplete";
-import { ChevronDown, Copy, FileSearch, GitCompareArrows, Kanban, Pencil, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
+import { ChevronDown, Copy, FileSearch, GitCompareArrows, Kanban, Pencil, UserRoundSearch, Radar, Search, SlidersHorizontal, UserSearch } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import { CandidateCard } from "./CandidateCard";
 import { CandidateDrawer } from "./CandidateDrawer";
 import { CompareDialog, RejectDialog, RetrievalDialog } from "./Dialogs";
 import { DuplicatesDialog } from "./DuplicatesDialog";
+import { LinkedInAnalyzeDialog } from "./LinkedInAnalyzeDialog";
 import { ExtensionStrip } from "./ExtensionStrip";
 import { FindCandidatesPanel } from "./FindCandidatesPanel";
 import { RubricEditor } from "./RubricEditor";
@@ -46,6 +47,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
   const [retrieve, setRetrieve] = useState(false);
   const [panel, setPanel] = useState(false);
   const [dupOpen, setDupOpen] = useState(false);
+  const [liOpen, setLiOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
   const wanted = useSearchParams().get("candidate");
@@ -161,6 +163,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
           <>
             <Button onClick={() => setEditJd(true)} disabled={!canEdit || !job}><Pencil className="size-3.5" aria-hidden="true" /> Edit JD</Button>
             <Button onClick={() => setDupOpen(true)} disabled={!job}><Copy className="size-3.5" aria-hidden="true" /> Duplicates</Button>
+            <Button onClick={() => setLiOpen(true)} disabled={!job} title="Analyze one LinkedIn profile (pasted text) against this job: every role, work mode, location, skills"><UserRoundSearch className="size-3.5" aria-hidden="true" /> Analyze LinkedIn profile</Button>
             <Button onClick={() => void rescoreResumes()} disabled={!canEdit || !job || rescoring !== null} title="Score the stored resumes again with the current scoring engine"><FileSearch className="size-3.5" aria-hidden="true" /> {rescoring ?? "Re-score resumes"}</Button>
             <Link href={`/pipeline?job=${jobId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium hover:bg-zinc-50"><Kanban className="size-3.5" aria-hidden="true" /> Pipeline</Link>
             <Link href={`/resume-match?job=${jobId}`} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 text-sm font-medium hover:bg-zinc-50"><FileSearch className="size-3.5" aria-hidden="true" /> Resume Match</Link>
@@ -271,6 +274,7 @@ export function JobWorkspace({ jobId }: { jobId: string }) {
         </>
       )}
 
+      {liOpen && <LinkedInAnalyzeDialog jobId={jobId} canEdit={canEdit} onClose={() => setLiOpen(false)} onChanged={() => void load()} />}
       {dupOpen && <DuplicatesDialog jobId={jobId} canEdit={canEdit} onClose={() => setDupOpen(false)} onChanged={() => void load()} />}
       {panel && <FindCandidatesPanel jobId={jobId} canEdit={canEdit} initialSite={panelSite} onClose={() => setPanel(false)} onCandidatesChanged={() => void load()} />}
       {drawer && <CandidateDrawer matchId={drawer.row.matchId} candidateId={drawer.row.candidateId} row={drawer.row} initialTab={drawer.tab} canEdit={canEdit} onClose={() => setDrawer(null)} onChanged={() => void load()} />}

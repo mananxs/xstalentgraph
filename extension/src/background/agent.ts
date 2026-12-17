@@ -264,7 +264,8 @@ export function createAgent(deps: AgentDeps) {
           const sess = await waitForSession(tabId, 25_000);
           if (sess !== "signed_in") return { status: "failed", error: `${S.name} is not ready (${sess.replace("_", " ")}). ${S.signIn}, then start again.` };
         }
-        const fill = p.filters as SearchFill;
+        // One complete attempt: fill, read back, press Search, wait. Returns "empty" when the search found nobody (then a simpler version may be tried).
+        const run = async (fill: SearchFill, cardsTimeoutMs: number): Promise<Json | "empty"> => {
         const report = await ask<{ ok?: boolean; error?: string; fields?: Array<{ key: string; status: "filled" | "manual" | "missing" }> }>(tabId, { type: "FILL_RESDEX_SEARCH", fields: fill });
         if (!report || report.ok === false) return { status: "failed", error: report?.error ?? `${S.name} did not accept the search fields (is the page a ${S.name} search page?).` };
         await sleep(600); // let the form settle before reading it back
@@ -277,10 +278,10 @@ export function createAgent(deps: AgentDeps) {
         if (before.state !== "signed_in") return { status: "failed", error: `${S.name} is not ready (${before.state.replace("_", " ")}). ${S.signIn}, then start again.` };
         const click = await ask<{ ok?: boolean; error?: string }>(tabId, { type: "AGENT_SUBMIT_SEARCH" }).catch(() => null);
         if (!click?.ok) return { status: "done", fields: verify.fields, submitted: false };
-        const cards = await waitForCards(tabId, 45_000);
+        const cards = await waitForCards(tabId, cardsTimeoutMs);
         const after = await sessionNow(site);
         if (after.state === "captcha" || after.state === "expired" || after.state === "signed_out") return { status: "failed", error: `${S.name} stopped the search (${after.state.replace("_", " ")}). Sort it out yourself on the ${S.name} tab, then start again.` };
-        if (cards === 0) return { status: "failed", error: `The search ran but no candidate cards appeared. Check the filters on the ${S.name} tab.` };
+        if (cards === 0) return "empty";
         if (site === "naukri") {
           // Naukri prints the criteria it really ran above the results. A salary limit or a place that is not in that line was NOT applied, so nothing is sourced.
           const crit = await ask<{ text?: string }>(tabId, { type: "AGENT_READ_CRITERIA" }).catch(() => null);
@@ -306,6 +307,33 @@ export function createAgent(deps: AgentDeps) {
           }
         }
         return { status: "done", fields: verify.fields, submitted: true, cards };
+        };
+
+        // Zero-result relaxation: ONLY when the search found nobody is a simpler version of it tried (generic words, soft filters, weakest keywords:
+        // the platform worked the steps out). Location, experience and budget are never part of a step. A search that returned people is never touched.
+        let out = await run(p.filters as SearchFill, 45_000);
+        type Step = { level: number; label: string; dropped: string[]; filters: SearchFill };
+        const ladder = (Array.isArray(p.relax) ? p.relax : []) as Step[];
+        let relaxed: Step | null = null;
+        if (out === "empty" && p.submit === true) {
+          await event(cmd.taskId, "warning", ladder.length ? `The search returned no candidates. Trying ${ladder.length} simpler version${ladder.length === 1 ? "" : "s"} of it, one after the other (location, experience and budget stay as they are).` : "The search returned no candidates and there is nothing simpler to try.");
+          for (const step of ladder) {
+            await event(cmd.taskId, "info", `Retry ${step.level} of ${ladder.length}: ${step.label}${step.dropped.length ? ` (${step.dropped.slice(0, 6).join(", ")})` : ""}`, { relaxLevel: step.level, dropped: step.dropped });
+            await c.tabs.update(tabId, { url: S.form }); // a FRESH form, so nothing of the earlier attempt stays in it
+            await sleep(800);
+            await waitComplete(tabId).catch(() => null);
+            const again = await waitForSession(tabId, 25_000);
+            if (again !== "signed_in") return { status: "failed", error: `${S.name} is not ready (${again.replace("_", " ")}). ${S.signIn}, then start again.` };
+            out = await run(step.filters, 25_000);
+            if (out !== "empty") { relaxed = step; break; }
+          }
+        }
+        if (out === "empty") return { status: "failed", error: `The search ran but no candidate cards appeared${ladder.length ? `, even after ${ladder.length} simpler version${ladder.length === 1 ? "" : "s"} of it` : ""}. Check the filters on the ${S.name} tab.` };
+        if (relaxed) {
+          await event(cmd.taskId, "warning", `Found candidates after retry ${relaxed.level}: ${relaxed.label}. The search that ran is simpler than the JD's full query.`, { relaxLevel: relaxed.level, dropped: relaxed.dropped });
+          return { ...out, relaxed: { level: relaxed.level, label: relaxed.label, dropped: relaxed.dropped } };
+        }
+        return out;
       }
       case "start_sourcing":
       case "resume_sourcing": {
@@ -353,10 +381,14 @@ export function createAgent(deps: AgentDeps) {
   /** Waits (up to timeoutMs) for result cards to show up on the Resdex page; 0 when none did. Tolerates the page navigating meanwhile. */
   async function waitForCards(tabId: number, timeoutMs: number): Promise<number> {
     const start = now();
+    let emptySeen = 0;
     while (now() - start < timeoutMs) {
       await sleep(1500);
-      const r = await ask<{ cards?: unknown[] }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
+      const r = await ask<{ cards?: unknown[]; empty?: boolean }>(tabId, { type: "AGENT_READ_CARDS" }).catch(() => null);
       if (r?.cards && r.cards.length > 0) return r.cards.length;
+      // The page itself says nobody was found: two polls in a row, so a page that is still rendering is not mistaken for an empty result.
+      emptySeen = r?.empty ? emptySeen + 1 : 0;
+      if (emptySeen >= 2) return 0;
     }
     return 0;
   }
