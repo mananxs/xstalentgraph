@@ -1,0 +1,25 @@
+<!doctype html><html><body>
+<h1>Search candidates</h1>
+<label>Current location of candidate<br><input id="loc" placeholder="Add location" autocomplete="off"></label>
+<div id="chips"></div>
+<ul id="sug" style="list-style:none;padding:0;margin:0;border:1px solid #ccc;width:320px;display:none"></ul>
+<script>
+// Like the real list: the row (li) has NO handler, only the inner div does, and the list only opens on a focus event.
+const data = ["Bengaluru, Karnataka", "Bangalore Rural, Karnataka", "Hyderabad, Telangana", "Pune, Maharashtra"];
+const loc = document.getElementById("loc"), sug = document.getElementById("sug");
+let focused = false;
+loc.addEventListener("focusin", () => { focused = true; });
+loc.addEventListener("input", () => {
+  const q = loc.value.toLowerCase();
+  const m = !focused || !q ? [] : /^(bang|beng)/.test(q) ? data.slice(0, 2) : data.filter((d) => d.toLowerCase().startsWith(q));
+  sug.innerHTML = ""; sug.style.display = m.length ? "block" : "none";
+  m.forEach((d) => {
+    const li = document.createElement("li"); li.setAttribute("role", "option");
+    const row = document.createElement("div"); row.style.padding = "6px";
+    const b = document.createElement("span"); b.innerHTML = "<b>" + d.split(",")[0] + "</b>," + d.split(",")[1];
+    row.appendChild(b); li.appendChild(row);
+    row.addEventListener("click", () => { document.getElementById("chips").textContent += "[" + d + "]"; loc.value = ""; sug.style.display = "none"; });
+    sug.appendChild(li);
+  });
+});
+</script></body></html>

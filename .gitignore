@@ -16,3 +16,7 @@ next-env.d.ts
 npm-debug.log*
 
 .archify/
+.agents/
+dist/
+extension/dist/
+*.zip

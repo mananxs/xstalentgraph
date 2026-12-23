@@ -2,7 +2,7 @@ const { chromium } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 let pass = 0, fail = 0;
 const ok = (c, m, e) => { c ? pass++ : (fail++, console.log("FAIL:", m, e ?? "")); if (c) console.log("ok  :", m); };
-const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, q.url.startsWith("/typekey") ? "page-typeahead-key.html" : q.url.startsWith("/typeahead") ? "page-typeahead.html" : q.url.startsWith("/resdex3") ? "page-resdex3.html" : q.url.startsWith("/resdex4") ? "page-resdex4.html" : "page-adv.html"))); }).listen(4021);
+const srv = http.createServer((q, r) => { r.writeHead(200, { "content-type": "text/html" }); r.end(fs.readFileSync(path.join(__dirname, q.url.startsWith("/typechild") ? "page-typeahead-child.html" : q.url.startsWith("/typedead") ? "page-typeahead-dead.html" : q.url.startsWith("/typekey") ? "page-typeahead-key.html" : q.url.startsWith("/typeahead") ? "page-typeahead.html" : q.url.startsWith("/resdex3") ? "page-resdex3.html" : q.url.startsWith("/resdex4") ? "page-resdex4.html" : "page-adv.html"))); }).listen(4021);
 const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NOT (Intern)', minExp: 5, maxExp: 9, locations: ["Bengaluru", "Pune"], allKeywords: ["Java", "Kubernetes"], anyKeywords: ["Kafka", "Spring Boot"], excludeKeywords: ["Intern"], designations: ["Senior Java Developer", "Backend Engineer"], minSalary: null, maxSalary: 40, maxNoticeDays: 30, education: "B.Tech", useBoolean: true };
 (async () => {
   const browser = await chromium.launch();
@@ -56,6 +56,20 @@ const PLAN = { booleanQuery: '(Java OR "Spring Boot") AND (Kubernetes OR K8s) NO
   ok(chips === "[Bengaluru, Karnataka]", `typeahead: Bangalore commits "Bengaluru, Karnataka" (${chips})`);
   const lf = repTA.fields.find((f) => f.key === "location");
   ok(lf?.status === "filled" && /Bengaluru/.test(lf.detail ?? ""), "location reported as filled with the chosen suggestion", JSON.stringify(lf));
+
+  // ---- the click handler sits on an element INSIDE the row, and the list only opens on a focus event: three cities all become chips
+  await page.goto("http://localhost:4021/typechild"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repChild = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["Bengaluru", "Hyderabad", "Pune"] } });
+  const chipsChild = await page.$eval("#chips", (e) => e.textContent);
+  ok(chipsChild === "[Bengaluru, Karnataka][Hyderabad, Telangana][Pune, Maharashtra]", `inner-element handler: three cities chosen (${chipsChild})`, JSON.stringify(repChild.fields.find((f) => f.key === "location")));
+  ok(repChild.fields.find((f) => f.key === "location")?.status === "filled", "reported as filled only because the chips really appeared");
+
+  // ---- a list that shows rows but never takes a click: NEVER reported as filled, and the report says what the page showed
+  await page.goto("http://localhost:4021/typedead"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });
+  const repDead = await send({ type: "FILL_RESDEX_SEARCH", fields: { booleanQuery: "", minExp: null, maxExp: null, locations: ["Jaipur"] } });
+  const locDead = repDead.fields.find((f) => f.key === "location");
+  ok(locDead?.status === "manual", "a place the page did not take is not reported as filled", JSON.stringify(locDead));
+  ok(/rows seen: li\[role=option\]/.test(locDead?.detail ?? ""), "the report names what the list looked like", locDead?.detail);
 
   // ---- suggestions that cannot be clicked by the usual selectors: the first one is taken with the keyboard, and only counted when the box emptied itself
   await page.goto("http://localhost:4021/typekey"); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/content.js") });

@@ -307,3 +307,19 @@ describe("a search that returns nobody is retried with simpler versions (and onl
     assert.equal(f.sent.filter((m) => m.type === "FILL_RESDEX_SEARCH").length, 1);
   });
 });
+
+describe("the controlled tab is brought to the front before the form is filled", () => {
+  it("makes the tab active so the page opens its suggestion lists, and does not touch the keyboard focus of other windows", async () => {
+    const f = fakeChrome((m: J): J => {
+      switch (m.type) {
+        case "AGENT_SESSION": return { ok: true, session: "signed_in" };
+        case "FILL_RESDEX_SEARCH": return { ok: true, fields: [{ key: "location", status: "manual", detail: 'typed "Pune" (rows seen: li[role=option] "Pune, Maharashtra")' }] };
+        case "AGENT_VERIFY_FILTERS": return { ok: true, fields };
+        default: return { ok: true };
+      }
+    });
+    await agentOf(f.chromeFake).execute(cmd("apply_filters", { filters, job: { id: "j" } }) as never);
+    assert.ok(f.updates.some((u) => u.active === true), "tab made active");
+    assert.ok(f.updates.every((u) => u.focused === undefined));
+  });
+});

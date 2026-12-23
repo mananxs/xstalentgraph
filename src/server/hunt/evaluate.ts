@@ -1,5 +1,6 @@
 import { scoreCandidate, textHasSkill, type ScoringJob } from "@/server/ai/heuristic";
-import { equivalentsOf, findEquivalent, TITLE_GROUPS } from "./equivalents";
+import { equivalentsOf, findEquivalent, isCloudTerm, TITLE_GROUPS } from "./equivalents";
+import { featureGrade, featureTerm, isProductName } from "./features";
 import { DIMENSION_LABEL, type CustomCriterion, type DimensionKey, type RubricData, type RubricDimension } from "./rubric";
 import type { Tier } from "./stages";
 
@@ -158,8 +159,35 @@ function dutyRatio(hay: string, duty: string): number {
   return words.filter((w) => h.includes(w.slice(0, Math.min(5, w.length)))).length / words.length;
 }
 /** A responsibility counts as DIRECT when most of its words are shown, IMPLICIT when part of it is. */
-const DUTY_DIRECT = 0.6;
-const DUTY_PARTLY = 0.3;
+const DUTY_DIRECT = 0.65;
+const DUTY_PARTLY = 0.4;
+
+/** The same thing under another name ("ELT" is written "ETL" in half of all profiles). */
+const THING_SYNONYMS: Record<string, string[]> = { elt: ["etl"], etl: ["elt"], ml: ["machine learning"], ai: ["artificial intelligence"], llm: ["large language model", "llms"], rag: ["retrieval augmented generation", "retrieval-augmented generation"], nlp: ["natural language processing"] };
+
+/**
+ * A duty that names technologies is only done if those technologies are shown: ordinary words ("build", "pipelines", "data") never make up for a
+ * missing "Cortex". Used for the rule engine's grade and for the AI's, so a general match of wording cannot hide a missing named technology.
+ */
+export function capDutyLevel(level: EvidenceLevel, duty: string, hay: string, jobSkills: readonly string[]): EvidenceLevel {
+  if (level === "MISSING") return level;
+  const named = jobSkills.filter((s) => textHasSkill(duty, s));
+  const credit = named.length ? named.map((s) => EVIDENCE_CREDIT[gradeTerm(hay, s, "skill").level]).reduce((a, b) => a + b, 0) / named.length : null;
+  // The platform's own name is context, not evidence of the feature a duty is about ("... VECTOR data type in Snowflake" is about VECTOR).
+  const all = namedThings(duty);
+  const things = all.filter((w) => !isProductName(w)).length ? all.filter((w) => !isProductName(w)) : all;
+  const seen = (w: string) => hasWord(hay, w) || (THING_SYNONYMS[w] ?? []).some((s) => hay.toLowerCase().includes(s));
+  const shownThings = things.length ? things.filter(seen).length / things.length : null;
+  const cap = Math.min(credit === null ? 1 : credit >= 0.7 ? 1 : credit >= 0.3 ? 0.5 : 0, shownThings === null ? 1 : shownThings >= 0.67 ? 1 : shownThings >= 0.34 ? 0.5 : 0);
+  if (cap === 0) return "MISSING";
+  return cap < 1 && level === "DIRECT" ? "IMPLICIT" : level;
+}
+
+/** Capitalised / ALL-CAPS words inside a sentence ("Cortex", "RAG", "YAML", "Snowflake"): the names of technologies a duty is about. */
+function namedThings(duty: string): string[] {
+  const words = duty.split(/[^A-Za-z0-9+#.]+/).filter(Boolean);
+  return [...new Set(words.slice(1).filter((w) => w.length >= 2 && (/^[A-Z][a-z]+[A-Za-z]*$/.test(w) || /^[A-Z0-9]{2,}$/.test(w)) && !/^(The|And|For|With|Use|Using|Build|Design|Work|Support|Ensure|Drive|Lead|Own)$/.test(w)).map((w) => w.toLowerCase()))];
+}
 
 const SENIORITY = /\b(senior|junior|lead|principal|staff|sr|jr|associate|chief|head of|vp|director of)\b/gi;
 
@@ -197,9 +225,24 @@ export function describeItems(items: readonly EvidenceItem[]): string {
 /** Rule-engine grading of one skill or tool: exact (or alias) = DIRECT, a direct industry equivalent = TRANSFERABLE, else MISSING. */
 export function gradeTerm(hay: string, term: string, kind: EvidenceKind): EvidenceItem {
   if (textHasSkill(hay, term)) return { item: term, kind, level: "DIRECT", candidate_evidence: `Shows ${term}` };
+  // A named feature of a product ("Snowflake Cortex") is met only by the feature itself: a competing product is no evidence for it.
+  const feature = featureGrade(hay, term);
+  if (feature === "implicit") return { item: term, kind, level: "IMPLICIT", candidate_evidence: `Shows the platform and mentions ${featureTerm(term)!.feature.join(" ")}, but not ${term} itself` };
+  if (feature === "missing") return { item: term, kind, level: "MISSING", candidate_evidence: "" };
   const eq = findEquivalent(hay, term);
+  // Another cloud is a comparable platform, not the one the job needs: partial credit only.
+  if (eq && isCloudTerm(term)) return { item: term, kind, level: "IMPLICIT", candidate_evidence: `Shows ${eq}, a comparable cloud (not ${term})` };
   if (eq) return { item: term, kind, level: "TRANSFERABLE", candidate_evidence: `Shows ${eq}, a direct equivalent` };
   return { item: term, kind, level: "MISSING", candidate_evidence: "" };
+}
+
+/**
+ * Skills the JOB TITLE names (for example "Snowflake", "dbt" and "Snowflake Cortex" in "Senior Data Engineer, Snowflake, dbt & Snowflake Cortex") are
+ * the pillars of the role. The ones the candidate shows no sign of at all.
+ */
+export function pillarGaps(jobTitle: string, items: readonly EvidenceItem[]): string[] {
+  const title = jobTitle.toLowerCase();
+  return items.filter((i) => i.kind === "skill" && i.level === "MISSING" && (textHasSkill(jobTitle, i.item) || title.includes(i.item.toLowerCase().trim()))).map((i) => i.item);
 }
 
 /** Rule-engine grading of one target title against the candidate's current role text. null = the role is not stated. */
@@ -267,10 +310,13 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
   const minY = ex.config.minYears ?? null;
   const titles = (ex.config.targetTitles ?? []).filter(Boolean);
   const inds = (ex.config.industries ?? []).filter(Boolean);
+  // Years count for what they were spent on: with the job's must-have skills mostly missing, nine years are not nine relevant years.
+  const mustCredit = skillItems.filter((i) => i.kind === "skill");
+  const domainFit = mustCredit.length ? 0.55 + 0.45 * (creditOf(mustCredit) ?? 0) : 1;
   const yearsScore = minY === null || facts.expYears === null ? null : (() => {
     const ratio = facts.expYears / minY;
     const over = ex.config.maxYears && facts.expYears > ex.config.maxYears ? Math.max(70, 100 - (facts.expYears - ex.config.maxYears) * 5) : 100;
-    return ratio >= 1 ? over : clamp(100 * Math.pow(ratio, 1.5));
+    return clamp((ratio >= 1 ? over : 100 * Math.pow(ratio, 1.5)) * domainFit);
   })();
   const roleText = [headline, facts.role].filter(Boolean).join(" ");
   const titleItems = titles.map((t) => gradeTitle(roleText, t)).filter((i): i is EvidenceItem => i !== null);
@@ -303,9 +349,11 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
   if (duties.length === 0) dims.responsibilities = dimension(rs, null, "skipped", "The job lists no responsibilities to compare (not applicable).");
   else if (!hasText) dims.responsibilities = dimension(rs, null, "missing", "The profile does not describe what the person did day to day (open the full profile or CV).");
   else {
+    const allSkills = [...must, ...nice, ...(get("tools").config.tools ?? [])];
     const dutyItems: EvidenceItem[] = duties.map((d) => {
       const r = dutyRatio(hay, d);
-      return { item: d, kind: "responsibility", level: r >= DUTY_DIRECT ? "DIRECT" : r >= DUTY_PARTLY ? "IMPLICIT" : "MISSING", candidate_evidence: r >= DUTY_PARTLY ? "Described in the profile" : "" };
+      const level = capDutyLevel(r >= DUTY_DIRECT ? "DIRECT" : r >= DUTY_PARTLY ? "IMPLICIT" : "MISSING", d, hay, allSkills);
+      return { item: d, kind: "responsibility", level, candidate_evidence: level !== "MISSING" ? "Described in the profile" : "" };
     });
     const base = scoreFromItems("responsibilities", dutyItems)!;
     const score = clamp(roleScore !== null ? 0.8 * base + 0.2 * roleScore : base);
@@ -372,7 +420,8 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
     if (allShown.length === 0) dims.softskills = dimension(so, null, "missing", "Nothing in the profile shows communication or leadership: count it as neutral and check it in the interview.");
     else {
       // The job asked for some: judge those. The job asked for none: any sign is a good sign, and three signs is full marks.
-      const score = wanted4.length > 0 ? clamp(30 + (70 * shown.length) / wanted4.length) : clamp(40 + 30 * allShown.length);
+      // Wording like "collaboration" or "stakeholder management" is cheap to write: one sign is half marks, and full marks need every sign (capped at 90).
+      const score = wanted4.length > 0 ? clamp(25 + (65 * shown.length) / wanted4.length) : clamp(Math.min(90, 35 + 15 * allShown.length));
       dims.softskills = dimension(so, score, score >= 50 ? "confirmed" : "mismatch", `Signs of ${(wanted4.length > 0 ? shown : allShown).join(", ") || "none of what the job asks for"}${wanted4.length > 0 && shown.length < wanted4.length ? `; not shown: ${wanted4.filter((k) => !shown.includes(k)).join(", ")}` : ""}.`, []);
     }
   }
@@ -423,7 +472,7 @@ export function evaluateCandidate(job: ScoringJob, rubric: RubricData, facts: Ca
   const mustItems = skillItems.filter((i) => i.kind === "skill");
   const info = skillsInfo(skillItems, must.length, hasText);
   void mustItems;
-  return finish(dims, rubric, { ...info, mustCount: must.length });
+  return finish(dims, rubric, { ...info, mustCount: must.length, pillarGaps: pillarGaps(job.title, skillItems) });
 }
 
 const hasWord = (haystack: string, term: string) => new RegExp(`(?<![a-z0-9])${term.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(haystack);
@@ -437,7 +486,7 @@ const hasWord = (haystack: string, term: string) => new RegExp(`(?<![a-z0-9])${t
 export function finish(
   dims: Record<string, DimensionResult>,
   rubric: RubricData,
-  info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number; holistic?: { score: number | null; summary: string }; rubricShare?: number },
+  info: { matchedSkills: string[]; missingSkills: string[]; mustHaveCoverage: number; mustCount: number; holistic?: { score: number | null; summary: string }; rubricShare?: number; /** Skills named in the job title with no sign at all in the profile. */ pillarGaps?: string[] },
 ): EvaluationResult {
   // Not applicable ("skipped") factors and flags (weight 0) are left out of BOTH sides, so the weights of the remaining factors are scaled to fill
   // 100 % (a blank requirement in the job never costs a candidate anything). A factor that applies but that the profile cannot prove earns 0.
@@ -457,6 +506,10 @@ export function finish(
   let total = holistic === null ? rubricRaw : (info.rubricShare ?? RUBRIC_SHARE) * rubricRaw + (1 - (info.rubricShare ?? RUBRIC_SHARE)) * holistic;
   // Quality gate: without half of the must-have skills (an equivalent counts) a candidate cannot look strong, whatever the holistic view says.
   if (info.mustCount > 0 && info.mustHaveCoverage < 0.5 && dims.skills?.status !== "missing") total = Math.min(total, info.mustHaveCoverage === 0 ? 45 : 70);
+  // Pillar gate: a skill the JOB TITLE names (Snowflake, dbt, Snowflake Cortex ...) is what the role is about. With none of it shown the candidate is a
+  // partial match at best, however well the generic factors (years, soft skills, general responsibilities) score. Two missing pillars: a weak match.
+  const pillars = info.pillarGaps ?? [];
+  if (pillars.length) total = Math.min(total, pillars.length >= 2 ? 48 : 58);
   total = clamp(total);
 
   for (const d of Object.values(dims)) d.effectiveWeight = d.weight > 0 && d.status !== "skipped" && totalWeight > 0 ? Math.round((d.weight / totalWeight) * 1000) / 10 : null;
@@ -478,7 +531,7 @@ export function finish(
     evidenceCoverage,
     dimensions: dims,
     strengths: entries.filter(([, d]) => d.status === "confirmed" && (d.score ?? 0) >= 75 && d.weight > 0).map(([k, d]) => `${label(k)}: ${d.note}`).slice(0, 5),
-    concerns: entries.filter(([, d]) => d.status === "mismatch").map(([k, d]) => `${label(k)}: ${d.note}${flag(d)}`).slice(0, 5),
+    concerns: [...(pillars.length ? [`No sign of ${pillars.slice(0, 4).join(", ")}, named in the job title: capped below Strong Match`] : []), ...entries.filter(([, d]) => d.status === "mismatch").map(([k, d]) => `${label(k)}: ${d.note}${flag(d)}`)].slice(0, 5),
     missingInfo: entries.filter(([k, d]) => d.status === "missing" && d.weight > 0 && k !== "softskills").map(([k]) => label(k)),
     matchedSkills: info.matchedSkills,
     missingSkills: info.missingSkills,

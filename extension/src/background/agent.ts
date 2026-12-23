@@ -266,7 +266,12 @@ export function createAgent(deps: AgentDeps) {
         }
         // One complete attempt: fill, read back, press Search, wait. Returns "empty" when the search found nobody (then a simpler version may be tried).
         const run = async (fill: SearchFill, cardsTimeoutMs: number): Promise<Json | "empty"> => {
-        const report = await ask<{ ok?: boolean; error?: string; fields?: Array<{ key: string; status: "filled" | "manual" | "missing" }> }>(tabId, { type: "FILL_RESDEX_SEARCH", fields: fill });
+        // A tab in the background is throttled and the page does not open its suggestion lists there: bring the controlled tab to the front of ITS window
+        // (this does not take the keyboard focus from whatever the recruiter is doing in another window).
+        await c.tabs.update(tabId, { active: true }).catch(() => null);
+        const report = await ask<{ ok?: boolean; error?: string; fields?: Array<{ key: string; status: "filled" | "manual" | "missing"; detail?: string }>; notes?: string[] }>(tabId, { type: "FILL_RESDEX_SEARCH", fields: fill });
+        const locField = report?.fields?.find((f) => f.key === "location");
+        if (locField && locField.status !== "filled") await event(cmd.taskId, "warning", `Location was not fully chosen: ${locField.detail ?? locField.status}`.slice(0, 600));
         if (!report || report.ok === false) return { status: "failed", error: report?.error ?? `${S.name} did not accept the search fields (is the page a ${S.name} search page?).` };
         await sleep(600); // let the form settle before reading it back
         const filled = Object.fromEntries((report.fields ?? []).map((f) => [f.key, f.status]));

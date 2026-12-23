@@ -154,39 +154,98 @@ async function fillNotice(maxDays: number): Promise<{ status: FillField["status"
   return { status: "filled", detail: chosen.map((c) => labelOf(c.el)).join(", ") };
 }
 
+const foldPlace = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+
+/** What the location list looked like the last time a place could not be chosen (shown in the activity log, so a miss can be understood without DevTools). */
+let lastLocationDiag = "";
+export const locationDiag = (): string => lastLocationDiag;
+
+const sketch = (el: Element): string => `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[role=${el.getAttribute("role")}]` : ""}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).slice(0, 2).join(".")}` : ""}${el.children.length ? ` > ${[...el.children].slice(0, 2).map((c) => c.tagName.toLowerCase()).join("+")}` : ""} "${txt(el.textContent).slice(0, 30)}"`;
+
+/** The full sequence of events a person's click produces. */
+function press(el: HTMLElement): void {
+  for (const type of ["pointerover", "pointerdown", "mousedown", "pointerup", "mouseup"]) el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+  el.click();
+}
+
+/** The deepest element inside a row that still shows the place: the click handler may sit on an inner element, and a click on the row never reaches it. */
+function leafOf(row: HTMLElement, word: string): HTMLElement {
+  let cur = row;
+  for (;;) {
+    const next = [...cur.children].find((c): c is HTMLElement => c instanceof HTMLElement && foldPlace(c.textContent ?? "").includes(word));
+    if (!next) return cur;
+    cur = next;
+  }
+}
+
 /**
- * Resdex's location box is a typeahead: the typed text is only a query until a suggestion is CLICKED. This picks the first suggestion (below the box) that
- * is the same place as what was typed (Bangalore = Bengaluru), never "Bangalore Rural" for "Bangalore", and does nothing when no list shows up.
+ * Naukri's "Current location" checkbox list (markup seen on the real page): `.location-dropdown li.node` with `label.chk-label`, and "Locations close to"
+ * tags (`.imap-tag`). Used only as the LAST resort, after the typed suggestion and the keyboard failed. The exact word wins ("Noida" before "Greater Noida").
+ */
+function pickFromCheckboxList(own: string, names: string[]): string | null {
+  const root = [...document.querySelectorAll<HTMLElement>(".location-dropdown")].find((e) => e.getBoundingClientRect().width > 0);
+  if (!root) return null;
+  const rows = [...root.querySelectorAll<HTMLElement>("li.node")].map((li) => ({ li, label: li.querySelector<HTMLElement>("label.chk-label"), head: li.classList.contains("head") }));
+  const tags = [...root.querySelectorAll<HTMLElement>(".imap-tag")];
+  const rowIs = (r: (typeof rows)[number], wanted: string[]) => !!r.label && wanted.includes(foldPlace(txt(r.label.textContent)));
+  const tagIs = (t: HTMLElement, wanted: string[]) => wanted.includes(foldPlace(txt(t.querySelector(".txt")?.textContent ?? t.textContent)));
+  const takeRow = (row: (typeof rows)[number]): string | null => {
+    const id = row.li.getAttribute("data-id");
+    const boxes = () => [...root.querySelectorAll<HTMLInputElement>(id ? `li[data-id="${id}"] input[type=checkbox]` : "input[type=checkbox]")];
+    const ticked = () => boxes().some((b) => b.checked);
+    if (!ticked()) { row.label?.click(); if (!ticked()) boxes()[0]?.click(); if (!ticked()) row.li.click(); }
+    return ticked() ? txt(row.label?.textContent).replace(/\s*\(\d+\/\d+\)$/, "") : null;
+  };
+  const exactRow = rows.find((r) => !r.head && rowIs(r, [own]));
+  if (exactRow) return takeRow(exactRow);
+  const exactTag = tags.find((t) => tagIs(t, [own]));
+  if (exactTag) { press(exactTag); return txt(exactTag.textContent); }
+  const synRow = rows.find((r) => !r.head && rowIs(r, names));
+  if (synRow) return takeRow(synRow);
+  const synTag = tags.find((t) => tagIs(t, names));
+  if (synTag) { press(synTag); return txt(synTag.textContent); }
+  return null;
+}
+
+/**
+ * Resdex's location box is a typeahead: the typed text is only a query until a suggestion is CHOSEN. The suggestion that is the same place as what was
+ * typed (Bangalore = Bengaluru, never "Bangalore Rural" for "Bangalore") is pressed, and the place only counts as chosen when the page really took it
+ * (the typed text is gone or the list closed). If pressing the row does nothing, the element inside the row is pressed, then the keyboard is used, and
+ * last of all the checkbox list. Returns the place chosen, or null (with `locationDiag()` describing what the page showed).
  */
 export async function commitSuggestion(input: Field, typed: string, attempts = 8): Promise<string | null> {
   // A place the dataset does not know ("Loni", "Anywhere in India", "Greater Noida") is matched on its own folded text: the option must BE that word.
-  const own = typed.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const own = foldPlace(typed);
   const names = placeNames(typed);
   if (!names.length && own) names.push(own);
   if (!names.length) return null;
   const box = input.getBoundingClientRect();
-  const fold = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const fold = foldPlace;
+  const word = own.split(" ")[0] ?? own;
+  const took = (row: HTMLElement) => input.value !== typed || !row.isConnected || row.getBoundingClientRect().width === 0;
+  let seen: HTMLElement[] = [];
   for (let attempt = 0; attempt < attempts; attempt++) {
     await sleep(250);
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"],li,[class*="suggest" i] div,[class*="option" i]')].filter((el) => {
       const r = el.getBoundingClientRect();
       return r.width > 20 && r.height > 8 && r.top >= box.bottom - 6 && r.top <= box.bottom + 420 && r.left < box.right && r.right > box.left && !el.closest(`[${PILL_HOST_ATTR}]`) && txt(el.textContent).length < 90 && el.children.length < 4;
     });
-    // the city part before the first comma must BE the place (exact), so "Bangalore Rural" never stands in for "Bangalore"
-    // The option that IS what was typed wins ("Noida" before "Greater Noida"); a synonym ("Bangalore" for "Bengaluru") is the fallback.
+    seen = options;
+    // the city part before the first comma must BE the place (exact). The option that IS what was typed wins; a synonym is the fallback.
     const hit = options.find((el) => fold(txt(el.textContent).split(",")[0] ?? "") === own) ?? options.find((el) => names.includes(fold(txt(el.textContent).split(",")[0] ?? "")));
     if (hit) {
       const label = txt(hit.textContent);
-      // The full pointer sequence a person produces: some suggestors listen for pointerdown / mouseup, not only click.
-      for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) hit.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
-      hit.click();
-      await sleep(200);
-      return label;
+      // The row itself, then the element inside it that shows the name, then its parent: whichever carries the page's click handler takes it.
+      for (const target of new Set([leafOf(hit, word), hit, hit.parentElement].filter((x): x is HTMLElement => !!x))) {
+        press(target);
+        await sleep(250);
+        if (took(hit)) return label;
+      }
+      break; // pressed everywhere and the page did not take it: try the keyboard
     }
   }
-  // No suggestion could be clicked: take the first one with the keyboard, the way a person would. Counted as chosen only when the box emptied
-  // itself afterwards (the suggestor clears the typed text once a place is taken), so a box that merely kept the text is still reported as missed.
-  if (typed && input.value === typed) {
+  // The keyboard, the way a person would: counted only when the typed text went away.
+  if (input.value === typed) {
     const key = (type: string, k: string) => input.dispatchEvent(new KeyboardEvent(type, { key: k, code: k, bubbles: true, cancelable: true }));
     key("keydown", "ArrowDown"); key("keyup", "ArrowDown");
     await sleep(200);
@@ -194,6 +253,11 @@ export async function commitSuggestion(input: Field, typed: string, attempts = 8
     await sleep(350);
     if (input.value === "") return typed;
   }
+  // Last resort: Naukri's checkbox list (open it first if only the typeahead was showing).
+  if (!document.querySelector(".location-dropdown")) { input.focus(); input.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); input.click(); await sleep(500); }
+  const listed = pickFromCheckboxList(own, names);
+  if (listed) { setValue(input, ""); await sleep(150); return listed; }
+  lastLocationDiag = seen.length ? `rows seen: ${seen.slice(0, 3).map(sketch).join(" | ")}` : "no suggestion rows appeared under the box";
   return null;
 }
 
@@ -312,9 +376,13 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
       const wanted = [...new Set(f.locations.map((l) => l.trim()).filter(Boolean))].slice(0, 15);
       for (const place of wanted) {
         // A plain box (no suggestion list, no chips) holds ONE place: the first stays typed, the rest are left for the recruiter.
-        if (chosen.length === 0 && missed.length > 0) { missed.push(place); continue; }
+        // (Only when the box showed no suggestion list at all: a list that appeared but could not be used does not make the next place hopeless.)
+        if (chosen.length === 0 && missed.length > 0 && locationDiag().startsWith("no suggestion")) { missed.push(place); continue; }
         const box = locEl.isConnected ? locEl : (formFields().map((x) => x.el).find((e) => e.getAttribute("name") === "locations") ?? locEl);
         box.focus();
+        // In a window that is not in front the browser does not send focus events: send them, so the page opens its suggestion list like it does for a person.
+        box.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        box.click();
         if (setValue(box, place)) {
           const picked = await commitSuggestion(box, place, missed.length ? 3 : 8); // after a miss the page is probably not listing suggestions: do not wait as long
           picked ? chosen.push(picked) : missed.push(place);
@@ -322,8 +390,8 @@ export async function fillSearchFields(input: SearchFill): Promise<FillReport> {
         await sleep(150);
       }
       rep.filled.location = chosen.length > 0;
-      done("location", "Location", missed.length === 0 ? "filled" : "manual", chosen.length ? `chose ${chosen.map((c) => `"${c}"`).join(", ")}${missed.length ? `; pick ${missed.join(", ")} yourself (no exact suggestion)` : ""}` : `typed "${wanted[0]}", pick it from the Resdex suggestions`);
-      if (missed.length) rep.notes.push(`Location: could not pick ${missed.join(", ")} from the suggestion list.`);
+      done("location", "Location", missed.length === 0 ? "filled" : "manual", chosen.length ? `chose ${chosen.map((c) => `"${c}"`).join(", ")}${missed.length ? `; pick ${missed.join(", ")} yourself (no exact suggestion)` : ""}` : `typed "${wanted[0]}", pick it from the Resdex suggestions${locationDiag() ? ` (${locationDiag()})` : ""}`);
+      if (missed.length) rep.notes.push(`Location: could not pick ${missed.join(", ")} from the suggestion list${locationDiag() ? ` (${locationDiag()})` : ""}.`);
     }
   }
 

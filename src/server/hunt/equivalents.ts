@@ -61,11 +61,18 @@ export const TITLE_GROUPS: readonly (readonly string[])[] = [
 const norm = (s: string): string => s.toLowerCase().replace(/[^a-z0-9+#./ -]/g, " ").replace(/\s+/g, " ").trim();
 const has = (hay: string, term: string): boolean => new RegExp(`(?<![a-z0-9])${norm(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i").test(hay);
 
-/** The other members of every group that contains `term`. */
+/** The terms that are cloud providers: one is a comparable platform for another, but never the same one. */
+export const CLOUD_TERMS: readonly string[] = ["aws", "azure", "gcp", "google cloud", "amazon web services", "microsoft azure"];
+export const isCloudTerm = (term: string): boolean => CLOUD_TERMS.includes(norm(term.replace(/\s*\(.*?\)\s*/g, " ")));
+
+/**
+ * The other members of every group that contains `term` AS A WHOLE. Never by substring: "Snowflake Cortex" is not "Snowflake" and "Azure" is not
+ * "Azure Synapse", so neither inherits another product's competitors (Teradata is no evidence for Snowflake Cortex).
+ */
 export function equivalentsOf(term: string, groups: readonly (readonly string[])[] = TOOL_GROUPS): string[] {
   const t = norm(term.replace(/\s*\(.*?\)\s*/g, " "));
   const out = new Set<string>();
-  for (const g of groups) if (g.some((m) => m === t || (t.length >= 4 && (t.includes(m) || m.includes(t)) && Math.min(t.length, m.length) >= 4))) for (const m of g) if (m !== t && !t.includes(m) && !m.includes(t)) out.add(m);
+  for (const g of groups) if (g.includes(t)) for (const m of g) if (m !== t) out.add(m);
   return [...out];
 }
 

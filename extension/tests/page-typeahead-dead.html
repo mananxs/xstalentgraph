@@ -1,0 +1,10 @@
+<!doctype html><html><body>
+<h1>Search candidates</h1>
+<label>Current location of candidate<br><input id="loc" placeholder="Add location" autocomplete="off"></label>
+<div id="chips"></div>
+<ul id="sug" style="list-style:none;padding:0;margin:0;border:1px solid #ccc;width:320px;display:none"></ul>
+<script>
+// The list is shown but nothing the script does can choose a place (no handler at all): the fill must say so, never "filled".
+const loc = document.getElementById("loc"), sug = document.getElementById("sug");
+loc.addEventListener("input", () => { sug.innerHTML = "<li role='option' style='padding:6px'><b>Jaipur</b>, Rajasthan</li>"; sug.style.display = "block"; });
+</script></body></html>
