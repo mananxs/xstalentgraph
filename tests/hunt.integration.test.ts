@@ -697,6 +697,77 @@ describe("XS-Hunt: platform <-> extension workflow", { skip }, () => {
     assert.ok(thin.body.warnings.some((w: string) => /No work history/.test(w)));
   });
 
+  it("counters belong to the run: a new run counts from zero, shows the site's own totals, and its limits are its own", async () => {
+    const job = await hr("/api/jobs", { method: "POST", json: { title: "Counter Test", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], seniority: "Senior", employmentType: "Full-time" } });
+    const jid = job.body.job.id as string;
+    const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: { limits: { maxCandidates: 2, maxPages: 50, delaySeconds: 0 } } });
+    const tid = t.body.task.id as string;
+    const view = async () => (await hr(`/api/hunt/tasks/${tid}`)).body.task.counters as J;
+    const person = (n: string) => ({ position: 0, rawText: card(n, "6y 0m", "₹ 12 Lacs", "Hyderabad", "SRE at Zoho", "Go | AWS") });
+    const start = () => hr(`/api/hunt/tasks/${tid}/sourcing`, { method: "POST", json: { action: "start", skipFilters: true } });
+    assert.equal((await start()).status, 200);
+    const first = await agent.call("/agent/capture", { taskId: tid, page: 1, totalPages: 16, totalProfiles: 603, cards: [person("Ravi Kiran"), { ...person("Sita Devi"), position: 1 }] });
+    assert.equal(first.body.captured, 2, JSON.stringify(first.body));
+    assert.equal(first.body.limitReached, true, "2 candidates read in this run: its limit of 2 is reached");
+    let c = await view();
+    assert.deepEqual([c.runCaptured, c.captured, c.pagesDone], [2, 2, 1]);
+    assert.deepEqual(c.site, { pages: 16, profiles: 603 }, "what the site says about the search");
+    assert.equal((await hr(`/api/hunt/tasks/${tid}/sourcing`, { method: "POST", json: { action: "stop" } })).status, 200);
+    // a second run on the same task
+    assert.equal((await start()).status, 200);
+    c = await view();
+    assert.deepEqual([c.runCaptured, c.runDuplicates, c.pagesDone, c.site], [0, 0, 0, null], "the new run counts from zero");
+    assert.equal(c.captured, 2, "the task still knows what earlier runs read");
+    const second = await agent.call("/agent/capture", { taskId: tid, page: 1, cards: [person("Mohan Das")] });
+    assert.equal(second.body.captured, 1);
+    assert.equal(second.body.limitReached, false, "1 candidate in this run is under its limit of 2, whatever earlier runs read");
+    c = await view();
+    assert.deepEqual([c.runCaptured, c.captured], [1, 3]);
+  });
+
+  it("ranking and Compare use the RESUME's score where a resume was scored, otherwise the profile's", async () => {
+    const { PrismaClient } = await import("@prisma/client");
+    const db = new PrismaClient();
+    try {
+      const job = await hr("/api/jobs", { method: "POST", json: { title: "Rank Test", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], seniority: "Senior", employmentType: "Full-time" } });
+      const jid = job.body.job.id as string;
+      const t = await hr(`/api/jobs/${jid}/hunt/tasks`, { method: "POST", json: {} });
+      const person = (n: string, i: number) => ({ position: i, rawText: card(n, "6y 0m", "₹ 12 Lacs", "Hyderabad", "SRE at Zoho", "Go | AWS") });
+      await agent.call("/agent/capture", { taskId: t.body.task.id, page: 1, cards: [person("Anil Kapoor", 0), person("Bina Rao", 1), person("Chitra Menon", 2)] });
+      const rows = () => hr(`/api/jobs/${jid}/candidates`).then((r) => r.body.rows as J[]);
+      const by = async (name: string) => (await rows()).find((r) => r.name === name)!;
+      const [a, b, c] = [await by("Anil Kapoor"), await by("Bina Rao"), await by("Chitra Menon")];
+      // Anil: profile 74, resume only 61. Bina: profile 72, resume 84. Chitra: profile 70, no resume.
+      await db.matchScore.update({ where: { id: a.matchId }, data: { score: 74, tier: "potential", resumeScore: 61, resumeTier: "potential" } });
+      await db.matchScore.update({ where: { id: b.matchId }, data: { score: 72, tier: "potential", resumeScore: 84, resumeTier: "strong" } });
+      await db.matchScore.update({ where: { id: c.matchId }, data: { score: 70, tier: "potential" } });
+      const ranked = await rows();
+      assert.deepEqual(ranked.map((r) => r.name), ["Bina Rao", "Chitra Menon", "Anil Kapoor"], "84 (resume), 70 (profile, no resume), 61 (resume): by the score each is ranked on");
+      assert.deepEqual(ranked.map((r) => [r.rankScore, r.rankBasis]), [[84, "resume"], [70, "profile"], [61, "resume"]]);
+      assert.equal(ranked[0]!.rankTier, "strong", "the tier beside the ranking is the resume's");
+      assert.equal(ranked[0]!.score, 72, "the profile score is still there, separately");
+      const profileOrder = (await hr(`/api/jobs/${jid}/candidates?sort=profile`)).body.rows as J[];
+      assert.deepEqual(profileOrder.map((r) => r.name), ["Anil Kapoor", "Bina Rao", "Chitra Menon"], "profile-only order is still available");
+      assert.equal(((await hr(`/api/jobs/${jid}/candidates?tier=strong`)).body.rows as J[]).map((r) => r.name).join(), "Bina Rao", "the tier filter uses the ranked tier");
+      // Compare: Bina on her resume evaluation, Chitra on her profile evaluation
+      const org = (await db.matchScore.findUniqueOrThrow({ where: { id: b.matchId }, select: { job: { select: { organizationId: true } } } })).job.organizationId;
+      const rubric = await db.evaluationRubric.findFirstOrThrow({ where: { jobId: jid } });
+      const mk = async (candidateId: string, basis: string, skills: number) => (await db.candidateEvaluation.create({ data: { organizationId: org, jobId: jid, candidateId, rubricId: rubric.id, rubricVersion: rubric.version, basis, total: 80, tier: "strong", evidenceCoverage: 1, dimensions: { skills: { score: skills, weight: 30, status: "confirmed", note: `${basis} evaluation`, evidence: [] } }, strengths: [], concerns: [], missingInfo: [], engine: "rules" }, select: { id: true } })).id;
+      const bProfile = await mk(b.candidateId, "profile", 11);
+      const bResume = await mk(b.candidateId, "resume", 99);
+      const cProfile = await mk(c.candidateId, "profile", 55);
+      await db.matchScore.update({ where: { id: b.matchId }, data: { latestEvaluationId: bProfile, latestResumeEvaluationId: bResume } });
+      await db.matchScore.update({ where: { id: c.matchId }, data: { latestEvaluationId: cProfile } });
+      const cmp = await hr(`/api/jobs/${jid}/compare?ids=${b.matchId},${c.matchId}`);
+      assert.equal(cmp.status, 200, JSON.stringify(cmp.body));
+      const [cb, cc] = cmp.body.candidates as [J, J];
+      assert.deepEqual([cb.basis, cb.dimensions.skills.score, cb.rankScore, cb.rankBasis], ["resume", 99, 84, "resume"]);
+      assert.deepEqual([cc.basis, cc.dimensions.skills.score, cc.rankScore, cc.rankBasis], ["profile", 55, 70, "profile"]);
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
   it("cards carry the HR, client and domain of the requirement; finishing sourcing notifies the HR on every page", async () => {
     const job = await hr("/api/jobs", { method: "POST", json: { title: "Client Role", description: "Go and AWS. Hyderabad.", requiredSkills: ["Go", "AWS"], preferredSkills: [], languages: ["Go"], locations: ["Hyderabad"], remoteAllowed: false, technologies: [], handsOn: [], experienceYears: 5, seniority: null, workMode: null, employmentType: null, clientName: "Acme Corp", domain: "BFSI" } });
     assert.equal(job.status, 201, JSON.stringify(job.body));

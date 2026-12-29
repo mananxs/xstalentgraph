@@ -368,6 +368,12 @@ export interface AgentRun {
   captured: number;
   /** Signature of the last page captured, so a reload mid-run never captures the same page twice as a "new" page. */
   lastSig?: string;
+  /** Shine: the address of the page to read next, kept so a retry or a resume after signing in goes back to the right page. */
+  nextUrl?: string;
+  /** Shine: how many times this page was reloaded because the site showed its sign-in page in the middle of a run. */
+  retries?: number;
+  /** Shine: minimum pause (ms) between pages after the site showed trouble: the run slows down instead of stopping. */
+  cooldownMs?: number;
 }
 
 export type AgentRunState = "idle" | "running" | "paused" | "stopped" | "completed";
@@ -388,7 +394,7 @@ export type ContentToBg =
   | { type: "AGENT_TICK" }
   | { type: "LINKEDIN_STATUS"; slug: string }
   | { type: "LINKEDIN_CAPTURE"; kind: "profile" | "card"; profiles: unknown[] }
-  | { type: "AGENT_CAPTURE"; taskId: string; page: number; cards: unknown[] }
+  | { type: "AGENT_CAPTURE"; taskId: string; page: number; cards: unknown[]; /** What the site says about this search as a whole (pages and profiles), for the progress display. */ totals?: { pages?: number; profiles?: number } }
   | { type: "AGENT_EVENT"; taskId: string; kind: string; message: string; data?: Record<string, unknown> }
   | { type: "AGENT_RUN_STATE"; taskId: string; state: AgentRunState; reason?: string };
 

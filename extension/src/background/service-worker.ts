@@ -241,7 +241,7 @@ async function route(msg: ContentToBg | PanelToBg, sender: chrome.runtime.Messag
       await resumes.dismiss(msg.id);
       return null;
     case "AGENT_CAPTURE":
-      return agent.capture(msg.taskId, msg.page, msg.cards);
+      return agent.capture(msg.taskId, msg.page, msg.cards, msg.totals);
     case "AGENT_EVENT":
       await agent.event(msg.taskId, msg.kind, msg.message, msg.data ?? {});
       return null;

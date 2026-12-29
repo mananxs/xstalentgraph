@@ -15,7 +15,7 @@ const query = z.object({
   stage: z.string().max(40).optional(),
   tier: z.enum(["strong", "potential", "weak", "provisional", "needs_info"]).optional(),
   q: z.string().max(100).optional(),
-  sort: z.enum(["score", "recent", "name"]).default("score"),
+  sort: z.enum(["score", "profile", "resume", "recent", "name"]).default("score"),
   limit: z.coerce.number().int().min(1).max(300).default(100),
   offset: z.coerce.number().int().min(0).default(0),
 });

@@ -14,7 +14,7 @@ const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minE
   page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
   await page.addInitScript(() => {
     window.__listeners = []; window.__sent = [];
-    window.chrome = { runtime: { lastError: null, sendMessage(m, cb) { window.__sent.push(m); setTimeout(() => cb && cb({ ok: true }), 1); }, onMessage: { addListener(fn) { window.__listeners.push(fn); } } }, storage: { local: { get: async () => ({}), set: async () => {} }, onChanged: { addListener() {} } } };
+    window.chrome = { runtime: { lastError: null, sendMessage(m, cb) { window.__sent.push(m); try { const a = JSON.parse(sessionStorage.getItem('sent') || '[]'); a.push(m); sessionStorage.setItem('sent', JSON.stringify(a)); } catch {} setTimeout(() => cb && cb({ ok: true }), 1); }, onMessage: { addListener(fn) { window.__listeners.push(fn); } } }, storage: { local: { get: async (k) => { try { const v = sessionStorage.getItem('st:' + k); return v ? { [k]: JSON.parse(v) } : {}; } catch { return {}; } }, set: async (o) => { for (const k of Object.keys(o)) sessionStorage.setItem('st:' + k, JSON.stringify(o[k])); } }, onChanged: { addListener() {} } } };
   });
   const load = async (p) => { await page.goto("http://localhost:4033" + p); await page.addScriptTag({ path: path.resolve(__dirname, "../dist/shine.js") }); };
   const send = (msg) => page.evaluate((m) => new Promise((res) => { let done = false; window.__listeners.forEach((fn) => { const r = fn(m, {}, (x) => { done = true; res(x); }); }); setTimeout(() => !done && res("no-response"), 8000); }), msg);
@@ -75,6 +75,34 @@ const PLAN = { booleanQuery: '("Snowflake" OR "Python") AND "Spring Boot"', minE
 
   await load("/login");
   ok((await send({ type: "AGENT_SESSION" })).session === "signed_out", "login page = signed out");
+
+  // ---- the sign-in page in the middle of a fast run: the page is loaded again (slower) before the run is paused, and a pause says where it continues
+  const RUNKEY = "st:agent.run";
+  const setRun = (r) => page.evaluate(([k, v]) => sessionStorage.setItem(k, JSON.stringify(v)), [RUNKEY, r]);
+  const getRunNow = async () => JSON.parse((await page.evaluate((k) => sessionStorage.getItem(k), RUNKEY)) ?? "null");
+  const NEXT = "http://localhost:4033/recruiter/search/advanced/?suid=abc&page=4";
+  const RUN0 = { taskId: "t1", state: "running", site: "shine", limits: { maxPages: 50, maxCandidates: 5000, delaySeconds: 0 }, page: 3, pagesDone: 3, captured: 0, nextUrl: NEXT, retries: 0 };
+  await load("/login");
+  await setRun(RUN0);
+  await page.evaluate(() => sessionStorage.setItem("sent", "[]"));
+  await send({ type: "AGENT_RUN" });
+  await page.waitForURL(/page=4/, { timeout: 25000 }).catch(() => null);
+  const afterRetry = await getRunNow();
+  ok(/page=4/.test(page.url()), "the page that was about to be read is loaded again instead of pausing", page.url());
+  ok(afterRetry?.retries === 1 && afterRetry?.cooldownMs === 4000 && afterRetry?.state === "running", "one retry used, the run slows down and keeps running", JSON.stringify(afterRetry));
+  const sentLog = JSON.parse(await page.evaluate(() => sessionStorage.getItem("sent") || "[]"));
+  ok(sentLog.some((m) => m.type === "AGENT_EVENT" && /sign-in page.*try 1 of 2/.test(m.message)), "the activity log says what happened");
+  ok(!sentLog.some((m) => m.type === "AGENT_RUN_STATE"), "no pause was sent");
+  // still signed out after the retries: only then is the run paused, with the page it continues from
+  await load("/login");
+  await setRun({ ...RUN0, retries: 2, cooldownMs: 4000 });
+  await page.evaluate(() => sessionStorage.setItem("sent", "[]"));
+  await send({ type: "AGENT_RUN" });
+  await page.waitForFunction(([k]) => JSON.parse(sessionStorage.getItem(k) || "null")?.state === "paused", [RUNKEY], { timeout: 20000 }).catch(() => null);
+  const paused = await getRunNow();
+  const sent2 = JSON.parse(await page.evaluate(() => sessionStorage.getItem("sent") || "[]"));
+  ok(paused?.state === "paused" && paused?.nextUrl === NEXT, "after the retries are used the run pauses and still remembers the next page", JSON.stringify(paused));
+  ok(sent2.some((m) => m.type === "AGENT_EVENT" && /Paused: Shine shows "signed out".*continues from page 4/.test(m.message)), "the pause message says where it continues", JSON.stringify(sent2.map((m) => m.message)));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   await browser.close(); srv.close(); process.exit(fail ? 1 : 0);

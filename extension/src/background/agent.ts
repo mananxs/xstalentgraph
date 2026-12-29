@@ -185,7 +185,7 @@ export function createAgent(deps: AgentDeps) {
 
   /* ───────────── outbox: never lose a captured page ───────────── */
   async function flushOutbox() {
-    const box = (await get<Array<{ taskId: string; page: number; cards: unknown[] }>>(AGENT.outbox)) ?? [];
+    const box = (await get<Array<{ taskId: string; page: number; cards: unknown[]; totalPages?: number; totalProfiles?: number }>>(AGENT.outbox)) ?? [];
     if (!box.length) return;
     const left: typeof box = [];
     for (const item of box) {
@@ -200,13 +200,14 @@ export function createAgent(deps: AgentDeps) {
     await set(AGENT.outbox, left.slice(-50));
   }
 
-  async function capture(taskId: string, page: number, cards: unknown[]) {
+  async function capture(taskId: string, page: number, cards: unknown[], totals?: { pages?: number; profiles?: number }) {
+    const body = { taskId, page, cards, ...(totals?.pages ? { totalPages: totals.pages } : {}), ...(totals?.profiles ? { totalProfiles: totals.profiles } : {}) };
     try {
-      return await api<{ captured: number; duplicates: number; limitReached: boolean }>("/agent/capture", { taskId, page, cards });
+      return await api<{ captured: number; duplicates: number; limitReached: boolean }>("/agent/capture", body);
     } catch (e) {
       if (e instanceof Unauthorized) throw e;
       const box = (await get<unknown[]>(AGENT.outbox)) ?? [];
-      await set(AGENT.outbox, [...box, { taskId, page, cards }].slice(-50));
+      await set(AGENT.outbox, [...box, body].slice(-50));
       throw e;
     }
   }
@@ -345,12 +346,23 @@ export function createAgent(deps: AgentDeps) {
         await adoptJob(p);
         const limits = (p.limits as AgentRun["limits"] | undefined) ?? undefined;
         const site = siteOf(p);
-        const run = await setRun({ taskId: cmd.taskId, jobId: (p.job as JobSummary | undefined)?.id, state: "running", site, ...(limits ? { limits } : {}) });
+        // A NEW run starts from nothing (the pages, candidates and last-page marker of an earlier run on this task are not its own); a resume keeps going.
+        const fresh = cmd.type === "start_sourcing" ? { pagesDone: 0, captured: 0, page: 1, lastSig: undefined, nextUrl: undefined, retries: 0, cooldownMs: 0 } : {};
+        const run = await setRun({ taskId: cmd.taskId, jobId: (p.job as JobSummary | undefined)?.id, state: "running", site, ...fresh, ...(limits ? { limits } : {}) });
         const tabId = await ensureTab(site);
         const s = await sessionNow(site);
         if (s.state !== "signed_in") {
           await setRun({ taskId: cmd.taskId, state: "paused" });
           return { status: "failed", error: `${SITES[site].name} is not ready (${s.state.replace("_", " ")}). ${SITES[site].signIn} and start again.` };
+        }
+        // Shine after signing in again: the tab shows the dashboard, not the results, so go back to the page that was about to be read.
+        if (cmd.type === "resume_sourcing" && site === "shine" && run.nextUrl) {
+          const tab = await c.tabs.get(tabId).catch(() => null);
+          if (!/\/recruiter\/search\//.test(tab?.url ?? "")) {
+            await c.tabs.update(tabId, { url: run.nextUrl });
+            await sleep(800);
+            await waitComplete(tabId).catch(() => null);
+          }
         }
         await ask(tabId, { type: "AGENT_RUN" }).catch(() => null);
         return { status: "done", state: run.state };

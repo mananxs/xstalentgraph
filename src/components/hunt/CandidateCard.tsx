@@ -38,7 +38,7 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18 }}
-      aria-label={`${name}, ${row.tierLabel ?? "not evaluated"}${row.score !== null ? `, score ${row.score}` : ""}`}
+      aria-label={`${name}, ${row.rankTierLabel ?? row.tierLabel ?? "not evaluated"}${row.rankScore !== null ? `, score ${row.rankScore}` : ""}`}
       className={`flex flex-col gap-3 rounded-xl border bg-white p-4 shadow-sm transition-shadow hover:shadow-md ${selected ? "border-accent ring-1 ring-accent/30" : "border-zinc-200"}`}
     >
       <header className="flex items-start gap-3">
@@ -82,7 +82,8 @@ export function CandidateCard({ row, rank, selected, canEdit, onSelect, onShortl
         </div>
         <div className="flex shrink-0 flex-col items-center gap-1">
           <DualScores profile={row.score} resume={row.resumeScore} size={52} />
-          <TierBadge tier={row.tier} />
+          <TierBadge tier={row.rankTier ?? row.tier} />
+          {row.rankBasis && <span className="text-[10px] leading-none text-zinc-500" title="The list is ordered by this: the resume match when a resume was scored, otherwise the profile match.">{row.rankBasis === "resume" ? "Ranked on resume" : row.rankBasis === "override" ? "Recruiter score" : "Ranked on profile"}</span>}
           {row.overridden && (
             <Badge tone="indigo" title={`AI score ${row.aiScore ?? "n/a"}. Override: ${row.overrideReason ?? ""}`}>
               Overridden

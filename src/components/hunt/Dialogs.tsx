@@ -95,7 +95,7 @@ export function CompareDialog({ open, jobId, ids, onClose }: { open: boolean; jo
     return <span><b className={d.status === "mismatch" ? "text-rose-700" : "text-zinc-950"}>{d.score}</b> <span className="text-xs text-zinc-600">{d.note}</span></span>;
   };
   return (
-    <Modal open={open} onClose={onClose} title="Compare candidates" description="Missing data is shown as missing, never guessed." widthClass="max-w-6xl">
+    <Modal open={open} onClose={onClose} title="Compare candidates" description="Candidates with a scored resume are compared on the resume; the others on their profile. Missing data is shown as missing, never guessed." widthClass="max-w-6xl">
       {error && <Notice>{error}</Notice>}
       {!data && !error && <p className="text-sm text-zinc-500">Loading…</p>}
       {data && (
@@ -108,13 +108,18 @@ export function CompareDialog({ open, jobId, ids, onClose }: { open: boolean; jo
                   <th key={c.matchId} className="border-b border-zinc-200 p-2 align-top font-medium">
                     <div className="text-zinc-950">{c.name}</div>
                     <div className="text-xs font-normal text-zinc-600">{c.headline}</div>
-                    <div className="mt-1 text-lg font-semibold tabular-nums text-accent">{c.score ?? "n/a"}</div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span className="text-lg font-semibold tabular-nums text-accent">{c.rankScore ?? "n/a"}</span>
+                      <span className="text-[11px] font-normal text-zinc-600">{c.rankBasis === "resume" ? "Resume match" : c.rankBasis === "override" ? "Recruiter score" : "Profile match (no resume scored)"}</span>
+                    </div>
+                    {c.resumeScore != null && c.score != null && <div className="text-[11px] font-normal tabular-nums text-zinc-500">Profile {c.score} · Resume {c.resumeScore}</div>}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              <Row label="Match tier" cells={data.candidates.map((c) => <span key={c.matchId}>{c.tierLabel ?? "Not evaluated"}</span>)} />
+              <Row label="Match tier" cells={data.candidates.map((c) => <span key={c.matchId}>{c.rankTierLabel ?? c.tierLabel ?? "Not evaluated"}</span>)} />
+              <Row label="Scored on" cells={data.candidates.map((c) => <span key={c.matchId} className="text-xs text-zinc-700">{c.basis === "resume" ? "The attached resume" : c.basis === "profile" ? "The profile (no resume scored)" : "Not evaluated"}</span>)} />
               <Row label="Experience (stated)" cells={data.candidates.map((c) => <span key={c.matchId}>{c.experienceYears !== null ? `${c.experienceYears} yrs` : <span className="text-amber-700">Not shown</span>}</span>)} />
               <Row label="CTC" cells={data.candidates.map((c) => <span key={c.matchId}>{c.ctc ?? <span className="text-amber-700">Not shown</span>}</span>)} />
               <Row label="Notice period" cells={data.candidates.map((c) => <span key={c.matchId}>{c.noticePeriod ?? <span className="text-amber-700">Not shown</span>}</span>)} />

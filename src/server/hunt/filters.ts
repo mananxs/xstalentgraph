@@ -55,6 +55,10 @@ export const limitsSchema = z.object({
   source: z.enum(["naukri", "shine"]).default("naukri"),
   /** The HR edited the filters by hand: automatic sourcing keeps them instead of rebuilding them from the JD (which would drop their edits). */
   manualFilters: z.boolean().default(false),
+  /** The task's counters when THIS run started: the run's own numbers are the counters minus these (the task also holds earlier runs, on either site). */
+  runBase: z.object({ captured: z.number().int().min(0), duplicates: z.number().int().min(0) }).optional(),
+  /** What the site itself says about the search this run reads: its pages and its candidates in total. */
+  siteTotals: z.object({ pages: z.number().int().min(1).max(100000).optional(), profiles: z.number().int().min(0).max(10000000).optional() }).optional(),
 });
 export type TaskLimits = z.infer<typeof limitsSchema>;
 

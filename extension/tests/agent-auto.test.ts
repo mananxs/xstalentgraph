@@ -323,3 +323,31 @@ describe("the controlled tab is brought to the front before the form is filled",
     assert.ok(f.updates.every((u) => u.focused === undefined));
   });
 });
+
+describe("a NEW run starts from zero, a resume keeps going", () => {
+  const stateWith = (run: J) => {
+    const f = fakeChrome((m: J): J => (m.type === "AGENT_SESSION" ? { ok: true, session: "signed_in" } : { ok: true }));
+    f.store["agent.run"] = run;
+    return f;
+  };
+  const OLD = { taskId: "t1", state: "stopped", site: "naukri", limits: { maxPages: 500, maxCandidates: 5000, delaySeconds: 0 }, page: 9, pagesDone: 9, captured: 327, lastSig: "old-page-9", nextUrl: "https://x/p10", retries: 1, cooldownMs: 4000 };
+  const payload = { job: { id: "j" }, limits: { maxPages: 500, maxCandidates: 5000, delaySeconds: 0 } };
+  it("start_sourcing clears the pages, candidates and last-page marker of the earlier run", async () => {
+    const f = stateWith(OLD);
+    await agentOf(f.chromeFake).execute(cmd("start_sourcing", payload) as never);
+    const run = f.store["agent.run"] as J;
+    assert.deepEqual([run.state, run.pagesDone, run.captured, run.page, run.lastSig, run.nextUrl, run.retries, run.cooldownMs], ["running", 0, 0, 1, undefined, undefined, 0, 0]);
+  });
+  it("resume_sourcing keeps what the run had read", async () => {
+    const f = stateWith({ ...OLD, state: "paused" });
+    await agentOf(f.chromeFake).execute(cmd("resume_sourcing", payload) as never);
+    const run = f.store["agent.run"] as J;
+    assert.deepEqual([run.state, run.pagesDone, run.captured, run.page, run.lastSig], ["running", 9, 327, 9, "old-page-9"]);
+  });
+  it("Shine: after signing in again, resume goes back to the page that was about to be read", async () => {
+    const f = fakeChrome((m: J): J => (m.type === "AGENT_SESSION" ? { ok: true, session: "signed_in" } : { ok: true }), { url: "https://recruiter.shine.com/recruiter/dashboard/" });
+    f.store["agent.run"] = { ...OLD, site: "shine", state: "paused", nextUrl: "https://recruiter.shine.com/recruiter/search/advanced/?suid=abc&page=10" };
+    await agentOf(f.chromeFake).execute(cmd("resume_sourcing", { ...payload, source: "shine" }) as never);
+    assert.ok(f.updates.some((u) => u.url === "https://recruiter.shine.com/recruiter/search/advanced/?suid=abc&page=10"), JSON.stringify(f.updates));
+  });
+});

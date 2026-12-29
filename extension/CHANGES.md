@@ -1,3 +1,8 @@
+## 2.10.2
+- **Shine, "signed out" in the middle of a run.** When Shine shows its sign-in page between two pages (it can, when pages are requested back to back), the run no longer pauses at once: it looks again, then loads the same page again up to twice, slowing down each time, and only then pauses. The pause message says which page it continues from, and **Resume after signing in again goes back to that page** (before, the tab was left on the dashboard and nothing happened).
+- **A new run starts from zero.** Starting sourcing again on the same task no longer inherits the pages, candidates and "last page" marker of an earlier run (resuming still keeps them).
+- Each page delivery now tells the platform what the site says about the whole search (Naukri: "Page 1 of 18" and "AI found 687 profiles"; Shine: its page and candidate totals), so the panel can show real totals.
+
 ## 2.10.1
 - **Naukri location, fix for "no location was applied".** The suggestion row is now pressed where the page's handler can be: the row, the element inside it that shows the name, then its parent. A place only counts as chosen when the page really took it (the typed text went away or the list closed), so a click that did nothing can no longer be reported as "filled". If pressing fails, the keyboard is tried, and last of all Naukri's checkbox list. A miss no longer abandons the remaining cities. Focus events are sent before typing (a window that is not in front sends none), and the controlled tab is made active in its window first.
 - When a place cannot be chosen, the activity log now says what the list looked like (for example `rows seen: li[role=option] > div "Jaipur, Rajasthan"`), so it can be fixed without DevTools.

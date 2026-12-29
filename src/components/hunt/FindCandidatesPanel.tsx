@@ -315,8 +315,14 @@ export function FindCandidatesPanel({ jobId, canEdit, onClose, onCandidatesChang
                 <ControlCard title="Sourcing" subtitle={`Reads candidate cards from ${siteName} result pages`} state={task.sourcingState} controls={sourcingControls(task.sourcingState)} canEdit={canEdit} busy={busy}
                   onAction={(a) => void run(`s-${a}`, () => hunt.sourcing(task.id, a, skipFilters))}
                   blockedReason={task.sourcingState !== "running" && !task.filtersAppliedAt && !skipFilters ? `Apply the filters first so you can review them on ${siteName}.` : !ready ? `Needs a connected extension and a signed-in ${siteName} session.` : null}>
-                  <ProgressBar value={task.counters.pagesDone} max={task.limits.maxPages} label="Pages read" />
-                  <p className="mt-1 text-xs tabular-nums text-zinc-600">{task.counters.pagesDone} of {task.limits.maxPages} pages · {task.counters.captured} of {task.limits.maxCandidates} candidates · {task.counters.duplicates} already known</p>
+                  <ProgressBar value={task.counters.pagesDone} max={task.counters.site?.pages ?? task.limits.maxPages} label="Pages read" />
+                  <p className="mt-1 text-xs tabular-nums text-zinc-600">
+                    Page {task.counters.pagesDone}{task.counters.site?.pages ? ` of ${task.counters.site.pages}` : ""}{task.counters.site?.profiles ? ` · ${task.counters.site.profiles.toLocaleString("en-IN")} candidates on ${siteName}` : ""}
+                  </p>
+                  <p className="text-xs tabular-nums text-zinc-600" title="Candidates read from the result pages in this run. 'Already known' are people who were already in XS-Hunt (from an earlier run or another source).">
+                    This run: {task.counters.runCaptured} read · {task.counters.runDuplicates} already known · {task.counters.runCaptured - task.counters.runDuplicates} new
+                  </p>
+                  {task.counters.captured > task.counters.runCaptured && <p className="text-[11px] tabular-nums text-zinc-400">All runs on this job so far: {task.counters.captured} read, {task.counters.duplicates} already known.</p>}
                   {!task.filtersAppliedAt && task.sourcingState !== "running" && (
                     <label className="mt-2 flex items-start gap-2 text-xs text-zinc-600"><input type="checkbox" className="mt-0.5 accent-[#4f46e5]" checked={skipFilters} onChange={(e) => setSkipFilters(e.target.checked)} /> I already set the filters on {siteName} myself; start from what its page shows.</label>
                   )}

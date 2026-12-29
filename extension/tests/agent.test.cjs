@@ -82,6 +82,7 @@ const RUN = (over = {}) => ({ taskId: "t1", state: "running", limits: { maxPages
   const names = caps.flatMap((c) => c.cards.map((x) => x.rawText.split("\n")[0]));
   ok(names.length === 9 && new Set(names).size === 9, `9 different candidates, no repeats (${names.length}/${new Set(names).size})`);
   ok(new URL(t.page.url()).pathname === "/" && !t.page.url().includes("/profile/"), "no profile was opened");
+  ok(JSON.stringify(caps[0].totals) === JSON.stringify({ pages: 4, profiles: 12 }), `every page delivery says what Naukri reports for the whole search (${JSON.stringify(caps[0].totals)})`);
   ok(run.pagesDone === 3 && run.captured === 9, `run counters persisted (${run.pagesDone} pages, ${run.captured} captured)`);
   await t.browser.close();
 

@@ -53,6 +53,9 @@ export async function taskEvent(taskId: string, kind: string, message: string, d
   await prisma.taskEvent.create({ data: { taskId, kind, message: message.slice(0, 500), data: json(data) } });
 }
 
+/** The counters the task had when its current run started (zero for tasks that never recorded one). */
+const runBaseOf = (limits: unknown) => limitsSchema.safeParse(limits).data?.runBase ?? null;
+
 export async function createTask(job: JobDetails, recruiter: RecruiterContext, overrides: { filters?: unknown; limits?: unknown } = {}) {
   const rubric = await ensureRubric(job, recruiter.id);
   const filters = overrides.filters ? filtersSchema.parse(overrides.filters) : filtersFromPlan(resdexPlan(job));
@@ -102,7 +105,8 @@ export async function taskView(taskId: string, scope: Scope) {
     filtersAppliedAt: task.filtersAppliedAt?.toISOString() ?? null,
     limits: task.limits as unknown as TaskLimits,
     rubricVersion: task.rubricVersion,
-    counters: { pagesDone: task.pagesDone, captured: task.capturedCount, duplicates: task.duplicateCount, analyzed: task.analyzedCount, failed: task.failedCount, aiPending: pending, aiFailed: failed },
+    // `captured` / `duplicates` are the whole task (every run, both sites); `run*` are this run's own numbers; `site` is what Naukri / Shine say about the search.
+    counters: { pagesDone: task.pagesDone, captured: task.capturedCount, duplicates: task.duplicateCount, runCaptured: Math.max(0, task.capturedCount - (runBaseOf(task.limits)?.captured ?? 0)), runDuplicates: Math.max(0, task.duplicateCount - (runBaseOf(task.limits)?.duplicates ?? 0)), site: limitsSchema.safeParse(task.limits).data?.siteTotals ?? null, analyzed: task.analyzedCount, failed: task.failedCount, aiPending: pending, aiFailed: failed },
     lastError: task.lastError,
     events: events.map((e) => ({ id: e.id, kind: e.kind, message: e.message, at: e.createdAt.toISOString() })),
     commands: commands.map((c) => ({ id: c.id, type: c.type, status: c.status, result: c.result, createdAt: c.createdAt.toISOString(), doneAt: c.doneAt?.toISOString() ?? null })),
@@ -125,7 +129,11 @@ export async function controlSourcing(taskId: string, recruiter: RecruiterContex
   if (action === "pause" && from !== "running") throw new HttpError(409, "Sourcing is not running.");
   if (action === "resume" && from !== "paused") throw new HttpError(409, "Sourcing is not paused.");
   if (action === "stop" && (from === "idle" || from === "stopped" || from === "completed")) throw new HttpError(409, "Sourcing is not active.");
-  await prisma.sourcingTask.update({ where: { id: task.id }, data: { sourcingState: next, lastError: null, completedAt: null } });
+  // A NEW run counts from zero: the task also holds the pages and candidates of earlier runs (on Naukri and on Shine), which are not this run's.
+  const startData = action === "start"
+    ? { pagesDone: 0, limits: json({ ...limitsSchema.parse(task.limits), runBase: { captured: task.capturedCount, duplicates: task.duplicateCount }, siteTotals: undefined }) }
+    : {};
+  await prisma.sourcingTask.update({ where: { id: task.id }, data: { sourcingState: next, lastError: null, completedAt: null, ...startData } });
   const payload = { ...(await jobPayload(task.jobId, recruiter, recruiter.id)), limits: task.limits, filters: toSearchFill(filtersSchema.parse(task.filters)) };
   const command = await queueCommand(task.id, `${action}_sourcing`, payload);
   await taskEvent(task.id, "control", `Sourcing: ${action}`);
@@ -188,7 +196,7 @@ export interface IncomingCard {
  * browser restart creates nothing twice. Every card becomes (or is merged into) ONE candidate of the organization; people already
  * known (any source) are counted as duplicates. Evaluation is NOT done here: it waits in the AI queue.
  */
-export async function captureCards(taskId: string, recruiter: RecruiterContext, page: number, cards: IncomingCard[]) {
+export async function captureCards(taskId: string, recruiter: RecruiterContext, page: number, cards: IncomingCard[], siteTotals?: { pages?: number; profiles?: number }) {
   const task = await prisma.sourcingTask.findFirst({ where: taskFilter(taskId, recruiter, true) });
   if (!task) throw new HttpError(404, "Task not found.");
   const limits = limitsSchema.parse(task.limits);
@@ -223,7 +231,7 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
       skipped += 1;
       continue;
     }
-    if (task.capturedCount + captured >= limits.maxCandidates) break;
+    if (task.capturedCount - (limits.runBase?.captured ?? 0) + captured >= limits.maxCandidates) break;
     const key = personKey({ fullName: parsed.fullName, currentCompany: parsed.currentCompany, expYears: parsed.expYears });
     const cardKey = card.cardKey?.slice(0, 80) || key;
     // One card at a time per (task, card): an advisory lock makes concurrent deliveries of the same card (two page agents, a retry racing
@@ -291,12 +299,17 @@ export async function captureCards(taskId: string, recruiter: RecruiterContext, 
 
   const updated = await prisma.sourcingTask.update({
     where: { id: taskId },
-    data: { capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) } },
+    data: {
+      capturedCount: { increment: captured }, duplicateCount: { increment: duplicates }, pagesDone: { set: Math.max(task.pagesDone, page) },
+      // What the site says about this search as a whole (so the panel can show "page 9 of 16" instead of a limit)
+      ...(siteTotals && (siteTotals.pages || siteTotals.profiles) ? { limits: json({ ...limits, siteTotals: { ...(limits.siteTotals ?? {}), ...(siteTotals.pages ? { pages: siteTotals.pages } : {}), ...(siteTotals.profiles ? { profiles: siteTotals.profiles } : {}) } }) } : {}),
+    },
     select: { capturedCount: true, pagesDone: true },
   });
   await recordEvent({ organizationId: task.organizationId, jobId: task.jobId, kind: "capture", actorId: recruiter.id, data: { taskId, page, captured, duplicates, outOfBudget, outOfLocation, unknownLocation } });
-  const limitReached = updated.capturedCount >= limits.maxCandidates || updated.pagesDone >= limits.maxPages;
-  return { captured, duplicates, skipped, outOfBudget, outOfLocation, unknownLocation, totals: { captured: updated.capturedCount, pagesDone: updated.pagesDone }, limitReached };
+  // Limits are for THIS run: candidates counted since it started, and the highest page it reached.
+  const limitReached = updated.capturedCount - (limits.runBase?.captured ?? 0) >= limits.maxCandidates || updated.pagesDone >= limits.maxPages;
+  return { captured, duplicates, skipped, outOfBudget, outOfLocation, unknownLocation, totals: { captured: updated.capturedCount - (limits.runBase?.captured ?? 0), pagesDone: updated.pagesDone }, limitReached };
 }
 
 

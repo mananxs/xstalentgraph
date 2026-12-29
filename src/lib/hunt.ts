@@ -45,6 +45,11 @@ export interface CandidateRow {
   /** Resume Match Score (independent of the profile score). Absent / null on older rows and before a resume was scored. */
   resumeScore?: number | null;
   resumeTier?: string | null;
+  /** What the list is ranked by: a recruiter override, else the resume match, else the profile match (and the tier beside it). */
+  rankScore: number | null;
+  rankBasis: "override" | "resume" | "profile" | null;
+  rankTier: Tier | null;
+  rankTierLabel: string | null;
   tier: Tier | null;
   tierLabel: string | null;
   overridden: boolean;
@@ -145,7 +150,7 @@ export interface TaskView {
   id: string; jobId: string; status: string; sourcingState: RunState; aiState: RunState;
   filters: SearchFilters; filterReport: Record<string, { status: FieldStatus; detail?: string }>; configured: string[]; filtersAppliedAt: string | null;
   limits: { maxPages: number; maxCandidates: number; delaySeconds: number; auto?: boolean; source?: "naukri" | "shine" }; rubricVersion: number | null;
-  counters: { pagesDone: number; captured: number; duplicates: number; analyzed: number; failed: number; aiPending: number; aiFailed: number };
+  counters: { pagesDone: number; captured: number; duplicates: number; /** This run only (the three above cover every run of the task, on both sites). */ runCaptured: number; runDuplicates: number; /** What Naukri / Shine say about the search being read. */ site: { pages?: number; profiles?: number } | null; analyzed: number; failed: number; aiPending: number; aiFailed: number };
   lastError: string | null;
   events: Array<{ id: string; kind: string; message: string; at: string }>;
   commands: Array<{ id: string; type: string; status: string; result: unknown; createdAt: string; doneAt: string | null }>;
@@ -193,7 +198,7 @@ export const hunt = {
   },
   /** The Naukri "View Profile" safety net: check the saved link, recover it through the extension, save a pasted replacement, or report it expired. */
   profileLink: (id: string, body: { action: "check" | "recover" | "expired" } | { action: "status"; commandId?: string } | { action: "set"; url: string }) => send<ProfileLinkReply>("POST", `/api/matches/${id}/profile-link`, body),
-  compare: (jobId: string, ids: string[]) => request<{ job: { id: string; title: string }; candidates: Array<CandidateRow & { dimensions: Record<string, DimensionResult>; skills: string[]; certifications: string[] | null }> }>(`/api/jobs/${jobId}/compare?ids=${ids.join(",")}`),
+  compare: (jobId: string, ids: string[]) => request<{ job: { id: string; title: string }; candidates: Array<CandidateRow & { basis: "resume" | "profile" | null; dimensions: Record<string, DimensionResult>; skills: string[]; certifications: string[] | null }> }>(`/api/jobs/${jobId}/compare?ids=${ids.join(",")}`),
   rubric: (jobId: string) => request<{ version: number; rubric: RubricData; versions: Array<{ id: string; version: number; notes: string | null; createdAt: string }> }>(`/api/jobs/${jobId}/rubric`),
   saveRubric: (jobId: string, rubric: RubricData, notes: string, rescore: boolean) => send<{ version: number; rescored: number | null }>("PUT", `/api/jobs/${jobId}/rubric`, { rubric, notes, rescore }),
   task: (jobId: string) => request<{ task: TaskView | null }>(`/api/jobs/${jobId}/hunt/tasks`),

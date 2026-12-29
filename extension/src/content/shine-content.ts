@@ -44,6 +44,8 @@ interface Page {
   cards: ShineCard[];
   page: number;
   totalPages: number;
+  /** All the candidates Shine found for this search (not just this page). */
+  candidateCount: number;
 }
 
 /** The result cards of this page, from the page's own data. Only whitelisted career facts are used (never the phone numbers the page data also holds). */
@@ -54,8 +56,8 @@ export function readPage(): Page {
     if (id && /^https?:/i.test(a.href) && !links[id]) links[id] = a.href;
   });
   const ctx = readShineContext(document.getElementById("srp-context")?.textContent ?? "", links);
-  if (!ctx) return { searchTerms: [], cards: [], page: 1, totalPages: 1 };
-  return { searchTerms: ctx.searchTerms, cards: ctx.cards, page: ctx.currentPage, totalPages: ctx.totalPages };
+  if (!ctx) return { searchTerms: [], cards: [], page: 1, totalPages: 1, candidateCount: 0 };
+  return { searchTerms: ctx.searchTerms, cards: ctx.cards, page: ctx.currentPage, totalPages: ctx.totalPages, candidateCount: ctx.candidateCount };
 }
 
 /** The same search, next page. */
@@ -367,21 +369,33 @@ export async function runShine(): Promise<void> {
   try {
     const run = await getRun();
     if (!run || run.state !== "running") return;
-    const session = detectShineSession();
-    if (session !== "signed_in") {
-      if (session === "unknown") {
-        await sleep(1500); // page still loading: look once more before giving up
-        if (detectShineSession() === "signed_in") {
-          running = false;
-          return runShine();
-        }
+    let session = detectShineSession();
+    if (session === "unknown" || session === "signed_out") {
+      // A page still loading looks "unknown", and in the middle of a fast run Shine sometimes shows its sign-in page for a moment: look again, and then
+      // load the same page again a couple of times, slowing down, before concluding that the recruiter is really signed out.
+      for (const wait of [1500, 3000]) {
+        await sleep(wait);
+        session = detectShineSession();
+        if (session === "signed_in") break;
       }
+      if (session !== "signed_in" && run.nextUrl && (run.retries ?? 0) < 2) {
+        run.retries = (run.retries ?? 0) + 1;
+        run.cooldownMs = Math.max(run.cooldownMs ?? 0, 4000); // trouble: from now on pages are read at a gentler pace
+        await putRun(run);
+        await event(run.taskId, "warning", `Shine showed its sign-in page. Loading the page again (try ${run.retries} of 2) and slowing down.`, { session });
+        await sleep(4000 * run.retries);
+        location.assign(run.nextUrl);
+        return;
+      }
+    }
+    if (session !== "signed_in") {
       run.state = "paused";
       await putRun(run);
-      await event(run.taskId, "session", `Paused: Shine shows "${detectShineSession().replace("_", " ")}". Sign in to Shine Recruiter and resume.`, { session });
+      await event(run.taskId, "session", `Paused: Shine shows "${session.replace("_", " ")}". Sign in to Shine Recruiter and press Resume: it continues from page ${run.page + 1}.`, { session });
       await send({ type: "AGENT_RUN_STATE", taskId: run.taskId, state: "paused", reason: session });
       return;
     }
+    run.retries = 0;
     // The results of a search only: on the search form there is nothing to read yet.
     let page = readPage();
     for (let i = 0; i < 8 && page.cards.length === 0 && !findSearchButton(); i++) {
@@ -392,7 +406,7 @@ export async function runShine(): Promise<void> {
     const sig = page.cards.map((c) => c.cardKey).join(",");
     let limitReached = false;
     if (sig !== run.lastSig) {
-      const res = await send<{ captured: number; limitReached: boolean }>({ type: "AGENT_CAPTURE", taskId: run.taskId, page: page.page, cards: page.cards });
+      const res = await send<{ captured: number; limitReached: boolean }>({ type: "AGENT_CAPTURE", taskId: run.taskId, page: page.page, cards: page.cards, totals: { pages: page.totalPages, profiles: page.candidateCount } });
       if (!res.ok) await event(run.taskId, "warning", `Page ${page.page} could not be delivered yet (${res.error}). It stays queued and is retried.`);
       run.lastSig = sig;
       run.pagesDone += 1;
@@ -413,7 +427,9 @@ export async function runShine(): Promise<void> {
     if (limitReached || run.pagesDone >= run.limits.maxPages || run.captured >= run.limits.maxCandidates) return finish("Stopped at the configured limit.");
     const next = nextPageUrl();
     if (!next) return finish("That was the last page of results.");
-    const delay = run.limits.delaySeconds * 1000 * (0.8 + Math.random() * 0.6);
+    const delay = Math.max(run.limits.delaySeconds * 1000 * (0.8 + Math.random() * 0.6), run.cooldownMs ?? 0);
+    run.nextUrl = next; // remembered: a retry or a resume after signing in again goes back to exactly this page
+    await putRun(run);
     if (delay > 0 && !(await politeWait(run.taskId, delay))) return; // 0 = no pause: the next page is read right away
     location.assign(next); // the page reloads; this script starts again on the next page and carries on
   } finally {

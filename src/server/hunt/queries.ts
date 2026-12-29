@@ -23,6 +23,11 @@ export interface CandidateRow {
   score: number | null;
   /** Resume Match Score: the uploaded resume against the job. Independent of `score` (the profile score); null until a resume was scored. */
   resumeScore: number | null;
+  /** What the list is ranked by: a recruiter override, else the resume match, else the profile match. */
+  rankScore: number | null;
+  rankBasis: "override" | "resume" | "profile" | null;
+  rankTier: Tier | null;
+  rankTierLabel: string | null;
   resumeTier: string | null;
   aiScore: number | null;
   tier: Tier | null;
@@ -52,7 +57,8 @@ export interface CandidateQuery {
   stage?: string;
   tier?: string;
   q?: string;
-  sort?: "score" | "resume" | "recent" | "name";
+  /** score (default) = RANKED: resume match when a resume is attached, else the profile match (a recruiter override wins); profile = profile match only. */
+  sort?: "score" | "profile" | "resume" | "recent" | "name";
   limit?: number;
   offset?: number;
 }
@@ -90,29 +96,47 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
   const where: Prisma.MatchScoreWhereInput = {
     job: { ...jobScope(query.viewer), ...(query.jobId ? { id: query.jobId } : {}) },
     ...(query.stage ? { stage: query.stage } : {}),
-    ...(query.tier ? { OR: [{ overrideTier: query.tier }, { overrideTier: null, tier: query.tier }] } : {}),
+    // the tier shown beside the ranking: override, else the resume's tier, else the profile's
+    ...(query.tier ? { OR: [{ overrideTier: query.tier }, { overrideTier: null, resumeTier: query.tier }, { overrideTier: null, resumeTier: null, tier: query.tier }] } : {}),
     candidate: {
       ...(query.source ? { sources: { has: query.source } } : {}),
       ...(query.q ? { OR: [{ name: { contains: query.q, mode: "insensitive" } }, { headline: { contains: query.q, mode: "insensitive" } }, { skills: { has: query.q } }, { location: { contains: query.q, mode: "insensitive" } }] } : {}),
     },
   };
   const orderBy: Prisma.MatchScoreOrderByWithRelationInput[] = query.sort === "recent" ? [{ updatedAt: "desc" }] : query.sort === "name" ? [{ candidate: { name: "asc" } }] : [{ overrideScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }];
-  const [total, rows] = await Promise.all([
-    prisma.matchScore.count({ where }),
-    prisma.matchScore.findMany({
+  const include = { job: { select: { title: true, clientName: true, domain: true, createdBy: { select: { name: true } } } }, candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, internalDbAt: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } } satisfies Prisma.MatchScoreInclude;
+  const take = Math.min(query.limit ?? 100, 300);
+  const skip = query.offset ?? 0;
+  let total: number;
+  let rows: Array<Prisma.MatchScoreGetPayload<{ include: typeof include }>>;
+  if (!query.sort || query.sort === "score") {
+    // RANKED: the resume's score stands in for the profile's wherever a resume was scored (a recruiter's override beats both). The database cannot order by
+    // "first of three columns", so the small fields are ordered here and only the requested page is loaded in full.
+    const light = await prisma.matchScore.findMany({ where, select: { id: true, score: true, resumeScore: true, overrideScore: true, createdAt: true } });
+    const rankOf = (m: { score: number | null; resumeScore: number | null; overrideScore: number | null }) => m.overrideScore ?? m.resumeScore ?? m.score ?? -1;
+    light.sort((a, b) => rankOf(b) - rankOf(a) || (b.score ?? -1) - (a.score ?? -1) || a.createdAt.getTime() - b.createdAt.getTime());
+    total = light.length;
+    const ids = light.slice(skip, skip + take).map((m) => m.id);
+    const found = await prisma.matchScore.findMany({ where: { id: { in: ids } }, include });
+    const at = new Map(ids.map((id, n) => [id, n]));
+    rows = found.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0));
+  } else {
+    total = await prisma.matchScore.count({ where });
+    rows = await prisma.matchScore.findMany({
       where,
-      orderBy: query.sort === "resume" ? [{ resumeScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }] : query.sort === "score" || !query.sort ? [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
-      take: Math.min(query.limit ?? 100, 300),
-      skip: query.offset ?? 0,
-      include: { job: { select: { title: true, clientName: true, domain: true, createdBy: { select: { name: true } } } }, candidate: { select: { profileUrl: true, sourceRecords: { select: { source: true, profileUrl: true, urlStatus: true, urlCheckedAt: true }, take: 6 }, id: true, name: true, login: true, headline: true, experienceYears: true, location: true, ctc: true, noticePeriod: true, primarySource: true, sources: true, avatarUrl: true, internalDbAt: true, fullProfile: true, resumeFileName: true, resumeText: true, _count: { select: { resumes: true } } } } },
-    }),
-  ]);
+      orderBy: query.sort === "resume" ? [{ resumeScore: { sort: "desc", nulls: "last" } }, { score: { sort: "desc", nulls: "last" } }] : query.sort === "profile" ? [{ score: { sort: "desc", nulls: "last" } }, { createdAt: "asc" }] : orderBy,
+      take,
+      skip,
+      include,
+    });
+  }
   const evalIds = rows.map((r) => r.latestEvaluationId).filter((id): id is string => Boolean(id));
   const evals = evalIds.length ? await prisma.candidateEvaluation.findMany({ where: { id: { in: evalIds } }, select: { id: true, evidenceCoverage: true, strengths: true, concerns: true, missingInfo: true } }) : [];
   const byId = new Map(evals.map((e) => [e.id, e]));
   const mapped: CandidateRow[] = rows.map((m) => {
     const e = m.latestEvaluationId ? byId.get(m.latestEvaluationId) : undefined;
     const tier = ((m.overrideTier ?? m.tier) as Tier | null) ?? null;
+    const rankTier = ((m.overrideTier ?? m.resumeTier ?? m.tier) as Tier | null) ?? null;
     return {
       matchId: m.id,
       candidateId: m.candidateId,
@@ -132,6 +156,11 @@ export async function listCandidateRows(query: CandidateQuery): Promise<{ rows: 
       avatarUrl: m.candidate.avatarUrl,
       links: profileLinks(m.candidate),
       score: m.overrideScore ?? m.score,
+      // The score the list is RANKED by, and which of the three it is: the resume match when a resume was scored, else the profile match.
+      rankScore: m.overrideScore ?? m.resumeScore ?? m.score,
+      rankBasis: m.overrideScore !== null ? "override" : m.resumeScore !== null ? "resume" : m.score !== null ? "profile" : null,
+      rankTier,
+      rankTierLabel: rankTier ? TIER_LABEL[rankTier] ?? rankTier : null,
       aiScore: m.score,
       resumeScore: m.resumeScore,
       resumeTier: m.resumeTier,

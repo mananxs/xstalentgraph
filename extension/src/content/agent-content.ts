@@ -108,6 +108,14 @@ const NEXT_TEXT = /^(next|next page|›|»|>|→)$/i;
 const shown = (el: HTMLElement) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
 const disabled = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true" || el.hasAttribute("disabled") || /\b(disabled|inactive)\b/i.test(el.className?.toString() ?? "");
 
+/** What Naukri says about the whole search: "Page 1 of 18" and "AI found 687 profiles". Null for what the page does not show. */
+export function readTotals(): { pages?: number; profiles?: number } {
+  const body = document.body?.innerText ?? "";
+  const pages = Number(/Page\s+\d+\s+of\s+([\d,]+)/i.exec(body)?.[1]?.replace(/,/g, ""));
+  const profiles = Number(/(?:AI found|found)\s+([\d,]{1,9})\s+profiles?/i.exec(body)?.[1]?.replace(/,/g, "") ?? /\b([\d,]{1,9})\s+(?:profiles|candidates)\b/i.exec(body)?.[1]?.replace(/,/g, ""));
+  return { ...(pages > 0 ? { pages } : {}), ...(profiles > 0 ? { profiles } : {}) };
+}
+
 export function currentPageNumber(): number | null {
   const fromUrl = new URL(location.href).searchParams;
   for (const key of ["page", "pageNo", "pageno", "pg", "p"]) {
@@ -298,7 +306,7 @@ export async function runSourcing(): Promise<void> {
       let limitReached = false;
       if (sig !== run.lastSig) {
         const pageNo = currentPageNumber() ?? run.page;
-        const res = await send<{ captured: number; limitReached: boolean }>({ type: "AGENT_CAPTURE", taskId: run.taskId, page: pageNo, cards });
+        const res = await send<{ captured: number; limitReached: boolean }>({ type: "AGENT_CAPTURE", taskId: run.taskId, page: pageNo, cards, totals: readTotals() });
         if (!res.ok) {
           await event(run.taskId, "warning", `Page ${pageNo} could not be delivered yet (${res.error}). It stays queued and is retried.`);
         }
